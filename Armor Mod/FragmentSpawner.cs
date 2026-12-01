@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -121,23 +121,10 @@ namespace ArmorFragments
                                                         shell.CaliberMm * 0.001f);
             }
 
-            // 0) An explosive shell without a fuse (HE), or whose fuse has run out, bursts on the plate's
-            //    surface: it never gets in, the plate sheds nothing, and the fragments start outside the vehicle.
-            if (shell.Explosive && (!shell.HasFuse || shell.FuseLeft <= 0f))
-            {
-                if (LeavesMarks(simulated, applyDamage))
-                    PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Burst, point, Vector3.Dot(normal, direction) > 0f ? -normal : normal, direction,
-                                             shell.CaliberMm * 0.001f, Mathf.Clamp01(shell.FillerFraction * 6f), angle, leadTime,
-                                             0f, 0f, 1f, simulated, 0f, shell.Profile);
-                BurstOnSurface(shell, point, direction, normal, angle, applyDamage, simulated, leadTime,
-                               shell.HasFuse ? "its fuse ran out at the plate" : "it burst on touching the plate (no fuse)");
-                return ImpactOutcome.Blocked;
-            }
-
-            // The marks of earlier shots: a hole lets the shell through as if the plate were not there, and a dent
-            // makes the plate thinner where it was hit (see DamageMaps/).
+            // The marks of earlier shots: a hole the shell fits through lets it through as if the plate were not there (no burst, no fuze
+            // started); one it does not fit meets the plate and widens. A dent makes the plate thinner where it was hit (see DamageMaps/).
             Vector3 facingNormal = Vector3.Dot(normal, direction) > 0f ? -normal : normal;
-            if (PlateDamageMaps.InHole(armor, point, facingNormal))
+            if (PlateDamageMaps.InHole(armor, point, facingNormal, shell.CaliberMm * 0.0005f))
             {
                 ArmorFragmentsPlugin.Log.LogInfo(tag + "The shell hit a hole in the plate and flies on");
                 LastImpact.Record(tag + "Through a hole", angle, 0f, 0, 0, 0f);
@@ -147,30 +134,47 @@ namespace ArmorFragments
             }
             armorTag = PlateDamageMaps.Weakened(armor, armorTag, point);
 
+            // A delay fuze is started by a plate at least as thick, along the shell's path, as its sensitivity (the plate as it is
+            // there, dents included). A thinner plate leaves it as it was: the shell goes on as a solid one (and may pass through
+            // without bursting).
+            // (ImpactRules.Decide makes every decision of this hit: fuze, burst on the face, ricochet, shatter, through or not.)
+            ImpactDecision decision = ImpactRules.Decide(armorTag, ref shell, angle, bounces, true);
+
+            // 0) An explosive shell without a fuse (HE), or whose fuse has run out, bursts on the plate's
+            //    surface: it never gets in, the plate sheds nothing, and the fragments start outside the vehicle.
+            if (decision.BurstOnFace)
+            {
+                if (LeavesMarks(simulated, applyDamage))
+                    PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Burst, point, facingNormal, direction,
+                                             shell.CaliberMm * 0.001f, Mathf.Clamp01(shell.FillerFraction * 6f), angle, leadTime,
+                                             0f, 0f, 1f, simulated, 0f, shell.Profile);
+                BurstOnSurface(shell, point, direction, normal, angle, applyDamage, simulated, leadTime,
+                               shell.HasFuse ? "its fuse ran out at the plate" : "it burst on touching the plate (no fuse)");
+                return ImpactOutcome.Blocked;
+            }
+
             // 1) Ricochet: does this shell bounce off this armor at this angle? The critical angle
             //    depends on the hardnesses, the speed and the caliber against the thickness.
-            string criticalBreakdown;
-            float armorTolerated = EnergyModel.RicochetCriticalAngle(armorTag, shell, out criticalBreakdown);
+            float armorTolerated = decision.Critical;
             ArmorFragmentsPlugin.Log.LogInfo(
                 tag + "Ricochet check: angle " + angle.ToString("F0") + " deg, critical " +
-                Mathf.Min(armorTolerated, 90f).ToString("F1") + " deg (" + criticalBreakdown + ")");
+                Mathf.Min(armorTolerated, 90f).ToString("F1") + " deg (" + decision.CriticalBreakdown + ")");
 
-            if (ArmorFragmentsPlugin.MaxRicochets.Value > 0 && bounces < ArmorFragmentsPlugin.MaxRicochets.Value &&
-                angle >= armorTolerated)
+            if (decision.Ricochet)
             {
                 // Make the normal face the shell, then mirror the direction around it.
                 Vector3 n = Vector3.Dot(normal, direction) > 0f ? -normal : normal;
                 Vector3 reflected = Vector3.Reflect(direction, n).normalized;
 
                 // What the shell keeps after the bounce; the rest stays in the armor.
-                float energyOut = EnergyModel.RicochetEnergyOut(shell.Energy, angle);
+                float energyOut = decision.RicochetEnergyOut;
                 LastImpact.Absorbed = shell.Energy - energyOut;
                 LastImpact.Residual = energyOut;
 
                 if (LeavesMarks(simulated, applyDamage))
                     PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Ricochet, point, n, reflected, shell.CaliberMm * 0.001f,
                                              1f - energyOut / Mathf.Max(shell.Energy, 1f), angle, leadTime,
-                                             shell.Mass, shell.Speed, energyOut / Mathf.Max(shell.Energy, 1f), simulated, 0f, shell.Profile);
+                                             shell.Mass, shell.Speed, energyOut / Mathf.Max(shell.Energy, 1f), simulated, 0f, shell.Profile, shell.ApCap);
                 LastImpact.Record(tag + "Armor ricochet", angle, Mathf.Min(armorTolerated, 90f), 0, 1, 0f);
                 ArmorFragmentsPlugin.Log.LogInfo(
                     tag + "Armor ricochet: angle " + angle.ToString("F0") + " >= critical " +
@@ -188,27 +192,40 @@ namespace ArmorFragments
                 return ImpactOutcome.Ricochet;
             }
 
+            // 1b) Shatter: the plate's face against the shell's nose, at this speed and angle (ArmorMaterial.ShatterChance). A
+            //     shattered shell pushes only its pieces into the plate (part of its energy), does not go on whole, and its fuze is gone.
+            float shatterChance = decision.ShatterChance;
+            bool shattered = decision.Shattered;
+            ArmorFragmentsPlugin.Log.LogInfo(
+                tag + "Shatter check: plate face " + armorTag.FaceBhn.ToString("F0") + " BHN vs shell " + shell.Bhn.ToString("F0") +
+                " BHN (quality " + shell.QualityPercent.ToString("F0") + "%" + (shell.ApCap ? ", AP cap" : "") + ") at " +
+                shell.Speed.ToString("F0") + " m/s: chance " + (shatterChance * 100f).ToString("F0") + "%" +
+                (shattered ? ", the shell SHATTERED" : ""));
+
             // 2) Does the shell have the energy to get through? The armor takes energy in proportion
             //    to its thickness (which grows as the hit gets more slanted) and to the shell's
             //    cross-section. What the armor does not take is left for the fragments.
-            float shellEnergy = shell.Energy;
-            float effectiveThickness;
-            float absorbed = EnergyModel.ArmorAbsorption(armorTag, shell, angle, out effectiveThickness);
-            string comparison = "shell " + EnergyModel.Kilojoules(shellEnergy) + " vs armor " +
+            float shellEnergy = decision.EnergyIn;
+            float effectiveThickness = decision.EffectiveMm;
+            float absorbed = decision.Absorbed;
+            // The marks are simulated with what reached the plate after the shatter roll: a shattered shell's pieces carry only part
+            // of its energy, as if it struck slower.
+            float markSpeed = shell.Speed * Mathf.Sqrt(Mathf.Clamp01(shellEnergy / Mathf.Max(shell.Energy, 1f)));
+            string comparison = (shattered ? "shattered, " : "") + "shell " + EnergyModel.Kilojoules(shellEnergy) + " vs armor " +
                                 EnergyModel.Kilojoules(absorbed) + " (" + effectiveThickness.ToString("F0") + " mm effective)";
             LastImpact.Absorbed = Mathf.Min(absorbed, shellEnergy);
 
-            if (shellEnergy < absorbed)
+            if (decision.Blocked)
             {
                 LastImpact.Record(tag + "Blocked (" + comparison + ")", angle, Mathf.Min(armorTolerated, 90f), 0, 0, 0f);
                 ArmorFragmentsPlugin.Log.LogInfo(tag + "Shell blocked by armor: " + comparison);
                 if (LeavesMarks(simulated, applyDamage))
                     PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Blocked, point, facingNormal, direction,
                                              shell.CaliberMm * 0.001f, Mathf.Clamp01(shellEnergy / Mathf.Max(absorbed, 1f)), angle, leadTime,
-                                             shell.Mass, shell.Speed, 1f, simulated, 0f, shell.Profile);
+                                             shell.Mass, markSpeed, 1f, simulated, 0f, shell.Profile, shell.ApCap, shattered);
 
-                // A shell with a fuse that the plate stops bursts where it stopped: on the plate's surface.
-                if (shell.HasFuse)
+                // A shell with a fuse that the plate stops bursts where it stopped: on the plate's surface (unless it shattered).
+                if (shell.FuseRunning && !shattered)
                 {
                     ShellInfo stopped = shell;
                     stopped.Speed = 0f;
@@ -257,12 +274,17 @@ namespace ArmorFragments
             if (LeavesMarks(simulated, applyDamage))
                 PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Penetrated, point, facingNormal, direction,
                                          shell.CaliberMm * 0.001f, Mathf.Clamp01(absorbed / Mathf.Max(shellEnergy, 1f)), angle, leadTime,
-                                         shell.Mass, shell.Speed, 1f, simulated, EnergyModel.DeflectionDegrees(armorTag, shell, angle), shell.Profile);
+                                         shell.Mass, markSpeed, 1f, simulated, EnergyModel.DeflectionDegrees(armorTag, shell, angle), shell.Profile, shell.ApCap, shattered);
 
             // 4) The shell is not spent by the plate: what the plate did not take and did not turn into
             //    fragments goes on, bent a little toward the plate's normal. (An explosive shell with a fuse
             //    carries its fuse in with it, and may burst inside; one without a fuse never gets here.)
             float spalled = fragments.Length > 0 ? cloud.TotalEnergy : 0f;
+            if (shattered)
+            {
+                ArmorFragmentsPlugin.Log.LogInfo(tag + "The shattered shell does not go on whole: only the plate's fragments get through");
+                return ImpactOutcome.Penetrated;
+            }
             ContinueAfterPlate(armor, armorTag, cannonTag, shell, point, direction, normal, angle,
                                shellEnergy, shellEnergy - absorbed - spalled, effectiveThickness,
                                applyDamage, simulated, leadTime, plate, tag, bounces, perFace);
@@ -289,7 +311,7 @@ namespace ArmorFragments
                 stoppedText = "Shell spent in the plate (" + EnergyModel.Kilojoules(energyAfter) + " left)";
 
             // A solid shell that stops is done. One with a fuse still bursts where it stopped (below).
-            if (stoppedText != null && !shell.HasFuse)
+            if (stoppedText != null && !shell.FuseRunning)
             {
                 ArmorFragmentsPlugin.Log.LogInfo(tag + stoppedText);
                 return;
@@ -318,7 +340,7 @@ namespace ArmorFragments
 
             // The fuse counts the way the shell flies inside the plate too. If it runs out in there, or the shell
             // stops in there, the shell bursts inside the plate.
-            if (shell.HasFuse)
+            if (shell.FuseRunning)
             {
                 bool stopped = stoppedText != null;
                 if (stopped || shell.FuseLeft <= inside)
@@ -350,7 +372,7 @@ namespace ArmorFragments
             next.Speed = Mathf.Sqrt(2f * energyAfter / Mathf.Max(shell.Mass, 0.000001f));
             // (The ray below starts on the plate's front surface, so its fuse counts from there: the plate's own
             // thickness is part of the ray's length, not taken off first.)
-            if (shell.HasFuse) next.FuseLeft = Mathf.Max(shell.FuseLeft, 0f);
+            if (shell.FuseRunning) next.FuseLeft = Mathf.Max(shell.FuseLeft, 0f);
 
             LastImpact.ShellAfter = energyAfter;
             LastImpact.Deflection = Vector3.Angle(direction, newDirection);

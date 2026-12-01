@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pen Lab</title>
+<style>
+  :root {
+    --bg: #14171b; --panel: #1c2026; --panel2: #22272e; --line: #333a43; --ink: #e4e7eb; --muted: #8d96a2;
+    --through: #3fb27f; --blocked: #c4584f; --ricochet: #4c93dc; --burst: #e2a33a; --accent: #e2a33a;
+    font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; color: var(--ink);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); }
+  header { display: flex; align-items: baseline; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { margin: 0; font-size: 17px; letter-spacing: .04em; }
+  header .src { color: var(--muted); font-size: 12px; }
+  main { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 14px; padding: 14px 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .inputs { display: grid; gap: 12px; align-content: start; }
+  fieldset { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); margin: 0; padding: 8px 10px 10px; }
+  legend { padding: 0 6px; color: var(--accent); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; font-size: 11px; }
+  .row { display: grid; grid-template-columns: 112px 1fr 62px; align-items: center; gap: 8px; margin-top: 6px; }
+  .row label { color: var(--muted); }
+  .row input[type=range] { width: 100%; accent-color: var(--accent); }
+  .row input[type=number] { width: 100%; background: var(--panel2); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; font: inherit; }
+  .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+  .checks label { color: var(--ink); display: inline-flex; gap: 5px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; grid-column: 2 / 4; justify-self: start; }
+  .seg button { background: var(--panel2); color: var(--muted); border: 0; padding: 3px 10px; font: inherit; cursor: pointer; }
+  .seg button.on { background: var(--accent); color: #1a1205; font-weight: 600; }
+  .out { display: grid; gap: 14px; min-width: 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 12px; min-width: 0; }
+  .card h2 { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+  .verdict { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 14px; }
+  @media (max-width: 1150px) { .verdict { grid-template-columns: 1fr; } }
+  .big { font-size: 28px; font-weight: 700; letter-spacing: .02em; }
+  .shellname { font-size: 15px; color: var(--muted); margin-top: 2px; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 14px; margin-top: 12px; }
+  .fact span { display: block; color: var(--muted); font-size: 11px; }
+  .fact b { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  canvas { display: block; width: 100%; background: var(--panel2); border-radius: 4px; }
+  .tallybar { display: flex; height: 26px; border-radius: 4px; overflow: hidden; background: var(--panel2); }
+  .tallybar div { height: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; color: var(--muted); }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .legend b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .btn { background: var(--accent); color: #1a1205; border: 0; border-radius: 4px; padding: 5px 14px; font: inherit; font-weight: 600; cursor: pointer; }
+  .err { color: var(--blocked); }
+</style>
+</head>
+<body>
+<header><h1>PEN LAB</h1><span class="src" id="src">the mod's own shell and hit code</span></header>
+<main>
+  <div class="inputs">
+    <fieldset>
+      <legend>Shell</legend>
+      <div id="shellRows"></div>
+      <div class="checks">
+        <label><input type="checkbox" id="Sphere">Sphere</label>
+        <label><input type="checkbox" id="ApCap">AP cap</label>
+        <label><input type="checkbox" id="Windshield">Windshield</label>
+      </div>
+      <div id="fuzeBox">
+        <div class="row"><label>Fuze</label>
+          <span class="seg" id="fuzeSeg"><button data-v="0">Instant</button><button data-v="1">Delay</button></span><span></span></div>
+        <div id="fuzeRows"></div>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Plate</legend>
+      <div id="plateRows"></div>
+      <div class="checks"><label><input type="checkbox" id="FaceHardened">Face-hardened</label></div>
+    </fieldset>
+    <fieldset>
+      <legend>Shot</legend>
+      <div id="shotRows"></div>
+      <div class="row"><label></label><button class="btn" id="again">Fire the batch again</button><span></span></div>
+    </fieldset>
+  </div>
+
+  <div class="out">
+    <div class="card verdict">
+      <div>
+        <div class="big" id="verdict">-</div>
+        <div class="shellname" id="shellName"></div>
+        <div class="facts" id="facts"></div>
+      </div>
+      <canvas id="side" height="230"></canvas>
+    </div>
+
+    <div class="card">
+      <h2 id="batchTitle">The same shot, fired many times</h2>
+      <div class="tallybar" id="tallybar"></div>
+      <div class="legend" id="tallyLegend"></div>
+    </div>
+
+    <div class="charts">
+      <div class="card"><h2>Gets through, by range</h2><canvas id="range" height="240"></canvas>
+        <div class="legend"><span><i style="background:var(--through)"></i>at 0 deg</span><span><i style="background:var(--accent)"></i>at this angle</span><span><i style="background:var(--muted)"></i>this plate</span></div></div>
+      <div class="card"><h2>Angle against thickness</h2><canvas id="map" height="240"></canvas>
+        <div class="legend"><span><i style="background:var(--through)"></i>through</span><span><i style="background:var(--blocked)"></i>blocked</span><span><i style="background:var(--ricochet)"></i>ricochet</span><span><i style="background:var(--burst)"></i>bursts on face</span><span>white stripes: shatter chance</span></div></div>
+      <div class="card"><h2>Shatter chance, by impact speed</h2><canvas id="speed" height="240"></canvas>
+        <div class="note">On this plate at this angle. The marker is the speed at the chosen range.</div></div>
+    </div>
+  </div>
+</main>
+
+<script>
+"use strict";
+// Inputs: [field, label, min, max, step, default, unit]
+const SHELL = [
+  ["CaliberMm", "Caliber", 7, 200, 1, 75, "mm"],
+  ["Velocity", "Muzzle velocity", 100, 1800, 5, 750, "m/s"],
+  ["LengthCal", "Length", 1.5, 6, 0.1, 3.5, "cal"],
+  ["FillerPct", "Filler", 0, 50, 0.5, 0, "%"],
+  ["ShellBhn", "Shell hardness", 200, 700, 10, 600, "BHN"],
+  ["ShellQuality", "Shell quality", 0, 100, 5, 80, "%"],
+];
+const FUZE = [
+  ["DelayMs", "Fuze delay", 0, 50, 0.1, 1.5, "ms"],
+  ["SensitivityMm", "Sensitivity", 0, 100, 1, 10, "mm"],
+];
+const PLATE = [
+  ["ThicknessMm", "Thickness", 1, 400, 1, 80, "mm"],
+  ["PlateBhn", "Hardness", 120, 550, 5, 280, "BHN"],
+  ["PlateQuality", "Quality", 0, 100, 5, 80, "%"],
+];
+const SHOT = [
+  ["AngleDeg", "Angle", 0, 85, 1, 30, "deg"],
+  ["RangeM", "Range", 0, 4000, 50, 500, "m"],
+  ["Shots", "Shots", 10, 2000, 10, 200, ""],
+];
+const COLORS = { through: "#3fb27f", blocked: "#c4584f", ricochet: "#4c93dc", burst: "#e2a33a", shatter: "#d8d8d8", accent: "#e2a33a", muted: "#8d96a2", ink: "#e4e7eb", line: "#333a43", steel: "#8a929c" };
+const TALLY_COLORS = {
+  "Through": COLORS.through, "Through, bursts inside": "#2f8f63", "Through, fuze not started": "#7fd1aa",
+  "Blocked": COLORS.blocked, "Blocked, bursts on the face of the stop": "#a03f38",
+  "Shattered, pieces through": "#bfc5cb", "Shattered, blocked": "#6d737a",
+  "Ricochet": COLORS.ricochet, "Bursts on the face": COLORS.burst,
+};
+
+const state = {};
+let delayFuze = true, seed = 1, timer = null, last = null;
+
+function makeRows(target, defs) {
+  const box = document.getElementById(target);
+  for (const [field, label, min, max, step, def, unit] of defs) {
+    state[field] = def;
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<label for="r_${field}">${label}${unit ? " (" + unit + ")" : ""}</label><input type="range" id="r_${field}" min="${min}" max="${max}" step="${step}" value="${def}">` +
+                    `<input type="number" id="n_${field}" min="${min}" max="${max}" step="${step}" value="${def}">`;
+    box.appendChild(row);
+    const r = row.querySelector("input[type=range]"), n = row.querySelector("input[type=number]");
+    r.addEventListener("input", () => { n.value = r.value; state[field] = +r.value; schedule(); });
+    n.addEventListener("change", () => { r.value = n.value; state[field] = +n.value; schedule(); });
+  }
+}
+makeRows("shellRows", SHELL); makeRows("fuzeRows", FUZE); makeRows("plateRows", PLATE); makeRows("shotRows", SHOT);
+for (const id of ["Sphere", "ApCap", "Windshield", "FaceHardened"]) {
+  state[id] = false;
+  document.getElementById(id).addEventListener("change", e => { state[id] = e.target.checked; schedule(); });
+}
+const seg = document.getElementById("fuzeSeg");
+function paintSeg() {
+  for (const b of seg.children) b.classList.toggle("on", (b.dataset.v === "1") === delayFuze);
+  document.getElementById("fuzeRows").style.display = delayFuze ? "" : "none";
+  document.getElementById("fuzeBox").style.display = state.FillerPct > 0 ? "" : "none";   // a solid shell has no fuze
+}
+seg.addEventListener("click", e => { if (!e.target.dataset.v) return; delayFuze = e.target.dataset.v === "1"; paintSeg(); schedule(); });
+paintSeg();
+document.getElementById("again").addEventListener("click", () => { seed++; run(); });
+
+function schedule() { paintSeg(); clearTimeout(timer); timer = setTimeout(run, 120); }
+
+async function run() {
+  const body = Object.assign({}, state, { DelayFuze: delayFuze, Seed: seed });
+  try {
+    const res = await fetch("/api/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    last = await res.json();
+    draw(last);
+  } catch (e) {
+    document.getElementById("verdict").innerHTML = '<span class="err">The lab is not running</span>';
+  }
+}
+
+const f0 = v => (+v).toFixed(0), f1 = v => (+v).toFixed(1), f2 = v => (+v).toFixed(2);
+function verdictColor(r) { return r.BurstOnFace ? COLORS.burst : r.Ricochet ? COLORS.ricochet : r.Blocked ? COLORS.blocked : COLORS.through; }
+
+function draw(r) {
+  if (r.Settings) document.getElementById("src").textContent =
+    "the mod's own shell and hit code · de Marre K " + r.Settings.DeMarreK + " · " + r.Settings.Source;
+  const v = document.getElementById("verdict");
+  v.textContent = r.Verdict;
+  v.style.color = verdictColor(r);
+  document.getElementById("shellName").textContent =
+    `${r.Name} · ${f2(r.MassKg)} kg · ${f0(r.LengthMm)} mm long · fuze ${r.Fuze.toLowerCase()}` +
+    (state.FillerPct > 0 ? ` · casing ${f0(r.CasingBrittleness * 100)}% brittle` : "");
+  const none = r.BurstOnFace || r.Ricochet;
+  const facts = [
+    ["Speed at range", `${f0(r.Speed)} m/s (muzzle ${f0(r.MuzzleVelocity)})`],
+    ["Energy at range", `${f0(r.EnergyKJ)} kJ`],
+    ["Plate along its path", `${f0(r.LosMm)} mm`],
+    ["Ricochets from", r.BurstOnFace ? "-" : (r.Critical >= 90 ? "never" : `${f1(r.Critical)} deg`)],
+    ["Shatter chance", none ? "-" : `${f0(r.ShatterChance * 100)} %`],
+    ["Plate takes", none ? "-" : `${f0(r.AbsorbedKJ)} of ${f0(r.EnergyInKJ)} kJ`],
+    ["Left after the plate", none || r.Blocked ? "-" : `${f0(r.EnergyLeftKJ)} kJ`],
+    ["Most it gets through here", r.MostMm > 0 ? `${f0(r.MostMm)} mm at ${f0(state.AngleDeg)} deg` : "-"],
+    ["Fuze", r.Fuze === "Delay" ? (r.FuzeStarts ? `starts, bursts ${f2(r.BurstBeyondM)} m on` : "not started by this plate")
+             : r.Fuze === "Instant" ? "bursts on touch" : "none (solid)"],
+  ];
+  document.getElementById("facts").innerHTML = facts.map(([k, val]) => `<div class="fact"><span>${k}</span><b>${val}</b></div>`).join("");
+  drawSide(r); drawTally(r); drawRange(r); drawMap(r); drawSpeed(r);
+}
+
+function drawTally(r) {
+  const total = Object.values(r.Tally).reduce((a, b) => a + b, 0) || 1;
+  document.getElementById("batchTitle").textContent = `The same shot, fired ${total} times`;
+  const bar = document.getElementById("tallybar"), legend = document.getElementById("tallyLegend");
+  bar.innerHTML = ""; legend.innerHTML = "";
+  for (const [k, n] of Object.entries(r.Tally)) {
+    if (!n) continue;
+    const c = TALLY_COLORS[k] || COLORS.muted;
+    const d = document.createElement("div");
+    d.style.width = (100 * n / total) + "%"; d.style.background = c; d.title = `${k}: ${n}`;
+    bar.appendChild(d);
+    legend.insertAdjacentHTML("beforeend", `<span><i style="background:${c}"></i>${k} <b>${n}</b> (${f0(100 * n / total)}%)</span>`);
+  }
+}
+
+// ---- canvas helpers ----
+function ctxOf(id) {
+  const c = document.getElementById(id), dpr = window.devicePixelRatio || 1;
+  if (!c._h) c._h = c.height;
+  const w = c.clientWidth, h = c._h;
+  c.width = w * dpr; c.height = h * dpr; c.style.height = h + "px";
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  g.font = "11px Segoe UI, system-ui, sans-serif";
+  return { g, w, h };
+}
+function axes(g, x0, y0, x1, y1, xs, ys, xl, yl) {
+  g.strokeStyle = COLORS.line; g.fillStyle = COLORS.muted; g.lineWidth = 1;
+  for (const [v, px] of ys) { g.beginPath(); g.moveTo(x0, px); g.lineTo(x1, px); g.stroke(); g.textAlign = "right"; g.fillText(v, x0 - 5, px + 4); }
+  for (const [v, px] of xs) { g.textAlign = "center"; g.fillText(v, px, y0 + 14); }
+  g.textAlign = "left"; g.fillText(yl, x0, y1 - 8);
+  g.textAlign = "right"; g.fillText(xl, x1, y0 + 28);
+}
+function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1)))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return 10 * p; }
+
+function drawRange(r) {
+  const { g, w, h } = ctxOf("range");
+  const L = 44, R = w - 10, T = 22, B = h - 34;
+  const maxX = r.ByRange[r.ByRange.length - 1][0];
+  const maxY = niceMax(Math.max(state.ThicknessMm * 1.2, ...r.ByRange.map(p => Math.max(p[2], p[3]))));
+  const X = x => L + (R - L) * x / maxX, Y = y => B - (B - T) * y / maxY;
+  const xs = [], ys = [];
+  for (let i = 0; i <= 4; i++) { xs.push([f0(maxX * i / 4), X(maxX * i / 4)]); ys.push([f0(maxY * i / 4), Y(maxY * i / 4)]); }
+  axes(g, L, B, R, T, xs, ys, "range (m)", "mm");
+  g.setLineDash([5, 4]); g.strokeStyle = COLORS.muted; g.beginPath(); g.moveTo(L, Y(state.ThicknessMm)); g.lineTo(R, Y(state.ThicknessMm)); g.stroke(); g.setLineDash([]);
+  for (const [i, col] of [[2, COLORS.through], [3, COLORS.accent]]) {
+    g.strokeStyle = col; g.lineWidth = 2; g.beginPath();
+    r.ByRange.forEach((p, k) => { const x = X(p[0]), y = Y(p[i]); k ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+  }
+  const rx = X(Math.min(state.RangeM, maxX));
+  g.strokeStyle = COLORS.ink; g.lineWidth = 1; g.beginPath(); g.moveTo(rx, T); g.lineTo(rx, B); g.stroke();
+  if (r.MostMm > 0) { g.fillStyle = COLORS.ink; g.textAlign = "left"; g.fillText(f0(r.MostMm) + " mm", Math.min(rx + 4, R - 50), Math.max(Y(r.MostMm) - 4, T + 10)); }
+}
+
+function drawMap(r) {
+  const { g, w, h } = ctxOf("map");
+  const L = 44, R = w - 10, T = 22, B = h - 34;
+  const cols = r.MapAngles.length, rows = r.MapThickness.length;
+  const cw = (R - L) / cols, ch = (B - T) / rows;
+  const fills = [COLORS.through, COLORS.blocked, COLORS.ricochet, COLORS.burst];
+  for (let t = 0; t < rows; t++) for (let c = 0; c < cols; c++) {
+    const x = L + c * cw, y = B - (t + 1) * ch;
+    g.globalAlpha = 0.85; g.fillStyle = fills[r.MapOutcome[t][c]]; g.fillRect(x, y, cw + 0.5, ch + 0.5);
+    const s = r.MapShatter[t][c];
+    if (s > 0.02 && r.MapOutcome[t][c] < 2) {
+      g.save(); g.beginPath(); g.rect(x, y, cw, ch); g.clip(); g.globalAlpha = Math.min(0.15 + s * 0.85, 1);
+      g.strokeStyle = COLORS.shatter; g.lineWidth = 1.2;
+      for (let k = -ch; k < cw; k += 4) { g.beginPath(); g.moveTo(x + k, y + ch); g.lineTo(x + k + ch, y); g.stroke(); }
+      g.restore();
+    }
+  }
+  g.globalAlpha = 1;
+  const maxT = r.MapThickness[rows - 1] * rows / (rows - 0.5);
+  const xs = [], ys = [];
+  for (const a of [0, 15, 30, 45, 60, 75]) xs.push([a, L + (a / 5 + 0.5) * cw]);
+  for (let i = 0; i <= 4; i++) ys.push([f0(maxT * i / 4), B - (B - T) * i / 4]);
+  axes(g, L, B, R, T, xs, ys, "angle (deg)", "mm");
+  const px = L + (state.AngleDeg / 5 + 0.5) * cw, py = Math.max(B - (B - T) * state.ThicknessMm / maxT, T);
+  g.strokeStyle = "#ffffff"; g.lineWidth = 2; g.beginPath(); g.arc(px, py, 6, 0, 7); g.stroke();
+  g.beginPath(); g.moveTo(px - 11, py); g.lineTo(px + 11, py); g.moveTo(px, py - 11); g.lineTo(px, py + 11); g.stroke();
+}
+
+function drawSpeed(r) {
+  const { g, w, h } = ctxOf("speed");
+  const L = 44, R = w - 10, T = 22, B = h - 34;
+  const minX = r.BySpeed[0][0], maxX = r.BySpeed[r.BySpeed.length - 1][0];
+  const X = x => L + (R - L) * (x - minX) / (maxX - minX), Y = y => B - (B - T) * y;
+  const xs = [], ys = [];
+  for (let i = 0; i <= 5; i++) xs.push([f0(minX + (maxX - minX) * i / 5), X(minX + (maxX - minX) * i / 5)]);
+  for (let i = 0; i <= 4; i++) ys.push([f0(25 * i) + "%", Y(i / 4)]);
+  axes(g, L, B, R, T, xs, ys, "impact speed (m/s)", "shatter");
+  g.strokeStyle = COLORS.shatter; g.lineWidth = 2; g.beginPath();
+  r.BySpeed.forEach((p, k) => { const x = X(p[0]), y = Y(p[1]); k ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke();
+  if (r.Speed >= minX && r.Speed <= maxX) {
+    g.strokeStyle = COLORS.accent; g.lineWidth = 1; g.beginPath(); g.moveTo(X(r.Speed), T); g.lineTo(X(r.Speed), B); g.stroke();
+    if (!r.BurstOnFace && !r.Ricochet) { g.fillStyle = COLORS.accent; g.textAlign = "left"; g.fillText(f0(r.ShatterChance * 100) + "%", Math.min(X(r.Speed) + 4, R - 30), T + 10); }
+  }
+}
+
+// ---- the shot from the side: the shell comes from the left; the plate is turned by the angle ----
+function drawSide(r) {
+  const { g, w, h } = ctxOf("side");
+  const cx = w * 0.5, cy = h * 0.52;
+  const ang = state.AngleDeg * Math.PI / 180;
+  const thick = Math.max(4, Math.min(48, 4 + 40 * state.ThicknessMm / Math.max(r.MostMm || state.ThicknessMm, 1)));
+  const len = h * 0.85;
+  const nx = -Math.cos(ang), ny = -Math.sin(ang);   // the plate's normal, toward the shooter
+  const tx = -ny, ty = nx;                           // along the plate
+  g.beginPath();
+  g.moveTo(cx + tx * len / 2, cy + ty * len / 2); g.lineTo(cx - tx * len / 2, cy - ty * len / 2);
+  g.lineTo(cx - tx * len / 2 - nx * thick, cy - ty * len / 2 - ny * thick); g.lineTo(cx + tx * len / 2 - nx * thick, cy + ty * len / 2 - ny * thick); g.closePath();
+  g.fillStyle = COLORS.steel; g.fill();
+  if (state.FaceHardened) { g.strokeStyle = "#e6e9ec"; g.lineWidth = 3; g.beginPath(); g.moveTo(cx + tx * len / 2, cy + ty * len / 2); g.lineTo(cx - tx * len / 2, cy - ty * len / 2); g.stroke(); }
+
+  const width = Math.max(2, Math.min(8, state.CaliberMm / 15));
+  arrow(g, 12, cy, cx - 2, cy, COLORS.ink, width);
+  // where the shell leaves the plate's back face, going straight on
+  const exitX = cx + thick / Math.max(Math.cos(ang), 0.15);
+
+  if (r.BurstOnFace) {
+    burst(g, cx - 6, cy, 34, COLORS.burst);
+  } else if (r.Ricochet) {
+    const d = nx, rx = 1 - 2 * d * nx, ry = -2 * d * ny;   // the direction (1, 0) mirrored about the normal
+    arrow(g, cx, cy, cx + rx * 120, cy + ry * 120, COLORS.ricochet, width);
+  } else if (r.Blocked) {
+    g.strokeStyle = COLORS.blocked; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(cx - 14, cy - 10); g.lineTo(cx - 2, cy + 10); g.moveTo(cx - 2, cy - 10); g.lineTo(cx - 14, cy + 10); g.stroke();
+    if (r.Fuze === "Delay" && r.FuzeStarts) burst(g, cx - 8, cy, 22, COLORS.burst);
+  } else {
+    g.strokeStyle = "rgba(196,88,79,.65)"; g.lineWidth = 1.2;
+    for (let k = -5; k <= 5; k++) { const a = k * 0.08; g.beginPath(); g.moveTo(exitX, cy); g.lineTo(exitX + 80 * Math.cos(a), cy + 80 * Math.sin(a)); g.stroke(); }
+    g.setLineDash([3, 3]); g.strokeStyle = COLORS.through; g.lineWidth = width;
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(exitX, cy); g.stroke(); g.setLineDash([]);
+    arrow(g, exitX, cy, Math.min(exitX + 130, w - 10), cy, COLORS.through, width, r.ShatterChance > 0.5 ? [4, 4] : null);
+    if (r.Fuze === "Delay" && r.FuzeStarts) burst(g, Math.min(cx + Math.max(r.BurstBeyondM, 0.02) * 120, w - 24), cy, 20, COLORS.burst);
+  }
+  g.fillStyle = COLORS.muted; g.textAlign = "left";
+  g.fillText(`${f0(state.ThicknessMm)} mm at ${f0(state.AngleDeg)} deg = ${f0(r.LosMm)} mm along the path`, 10, 16);
+  if (!r.BurstOnFace && !r.Ricochet && r.ShatterChance > 0.005) g.fillText(`shatter chance ${f0(r.ShatterChance * 100)}%`, 10, h - 10);
+}
+function arrow(g, x0, y0, x1, y1, c, width, dash) {
+  g.strokeStyle = c; g.fillStyle = c; g.lineWidth = width; g.setLineDash(dash || []);
+  g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.setLineDash([]);
+  const a = Math.atan2(y1 - y0, x1 - x0);
+  g.beginPath(); g.moveTo(x1, y1); g.lineTo(x1 - 10 * Math.cos(a - 0.4), y1 - 10 * Math.sin(a - 0.4)); g.lineTo(x1 - 10 * Math.cos(a + 0.4), y1 - 10 * Math.sin(a + 0.4)); g.closePath(); g.fill();
+}
+function burst(g, x, y, rad, c) {
+  g.strokeStyle = c; g.lineWidth = 1.5;
+  for (let k = 0; k < 16; k++) { const a = k * Math.PI / 8; g.beginPath(); g.moveTo(x + 4 * Math.cos(a), y + 4 * Math.sin(a)); g.lineTo(x + rad * Math.cos(a), y + rad * Math.sin(a)); g.stroke(); }
+}
+
+window.addEventListener("resize", () => { if (last) draw(last); });
+run();
+</script>
+</body>
+</html>

@@ -1,0 +1,221 @@
+using System.Reflection;
+using Assets.Scripts.Craft.Parts.Modifiers.Weapons;
+using UnityEngine;
+
+namespace ArmorFragments
+{
+    // The fuze of an explosive shell.
+    internal enum FuzeKind
+    {
+        None,       // a solid shell: nothing to set off
+        Instant,    // a nose fuze: it bursts on the first thing it touches
+        Delay,      // a base fuze: started by armor (as thick as its sensitivity, or more), it bursts a few milliseconds later
+    }
+
+    // What a mod cannon's shell is, worked out from the cannon (caliber, Projectile Style) and its [CAN] tag: the one description the
+    // fired shell (mass, drag), the hit (kind, fuze, filler), the ammo racks (the round's size and weight) and the designer's readouts use.
+    //
+    // A "Basic" shell is one continuum from solid shot to high explosive. It is steel; its length (in calibers) and caliber give its volume;
+    // its filler is a share of its mass at the explosive's density, so more filler means a lighter shell with thinner walls. An AP cap
+    // and a windshield add their own steel. The name read out (AP, APC, APBC, APCBC, APHE..., SAPHE, HE) follows from the caps and the filler.
+    //
+    // A cannon without a [CAN] tag keeps the game's own shell: a lead slug of the game's size, Basic or Explosive.
+    internal struct ShellDesign
+    {
+        public const float DefaultLength = 3.5f;        // calibers: about what a WWII armor-piercing shell measures without its windshield
+        public const float MinLength = 1.5f;
+        public const float MaxLength = 6f;
+        public const float SteelDensity = 7850f;        // kg/m3
+        public const float FillerDensity = 1650f;       // kg/m3, TNT
+        public const float GameShellDensity = 11342f;   // kg/m3: the game makes every shell of lead (CannonScript.Fire)
+        public const float SlugSolidShare = 0.80f;      // a slug's volume, as a share of the full cylinder (the pointed nose takes the rest)
+        public const float ApCapShare = 0.10f;          // an AP cap's steel, as a share of the shell's own mass
+        public const float WindshieldShare = 0.02f;     // a windshield's (thin and hollow)
+        public const float DefaultDelayMs = 1.5f;       // a base fuze's delay
+        public const float DefaultSensitivityMm = 10f;  // armor it takes to start a base fuze
+        public const float ApheMaxFiller = 5f;          // percent: up to here an explosive shell is named APHE...
+        public const float SapheMaxFiller = 15f;        // ... up to here SAPHE, above it HE
+
+        public bool Modded;             // a mod cannon's shell (false: the game's own)
+        public float CaliberMm;
+        public bool Sphere;             // the game's Sphere projectile style: a ball
+        public float LengthCalibers;    // a slug's length
+        public bool ApCap;
+        public bool Windshield;
+        public float FillerPercent;
+        public FuzeKind Fuze;
+        public float DelayMs;           // a Delay fuze's
+        public float SensitivityMm;     // a Delay fuze's
+        public float CasingBrittleness; // 0..1: how finely the casing breaks up in a burst (from the shell's steel)
+        public float HardnessBhn;       // the nose's steel (ArmorMaterial)
+        public float Quality;           // percent
+
+        // In the hit model's percent scale (100 = a hardened AP nose).
+        public float Hardness
+        {
+            get { return ArmorMaterial.ShellPercent(HardnessBhn); }
+        }
+
+        // The bare blunt nose under a windshield (APBC): it bites into slopes a little better than a pointed one.
+        public bool BluntNose
+        {
+            get { return Windshield && !ApCap; }
+        }
+        public float MassKg;
+
+        public bool Explosive
+        {
+            get { return FillerPercent > 0f; }
+        }
+
+        // How the hit model treats it: solid, bursting on contact, or bursting after a delay.
+        public AmmoKind Behaviour
+        {
+            get { return !Explosive ? AmmoKind.AP : (Fuze == FuzeKind.Delay ? AmmoKind.APHE : AmmoKind.HE); }
+        }
+
+        public float LengthM
+        {
+            get { return (Sphere ? 1f : LengthCalibers) * CaliberMm / 1000f; }
+        }
+
+        // The nose the impact simulation and the drag see: a bare AP cap is blunter; a windshield (or no cap at all) is a long ogive.
+        public ShellProfile Nose
+        {
+            get
+            {
+                if (!Modded) return Ammunition.ProfileOf(Behaviour);
+                return ApCap && !Windshield ? ShellProfile.Capped : ShellProfile.Ogive;
+            }
+        }
+
+        // AP, APC, APBC, APCBC; APHE, APC-HE, APHEBC, APCBC-HE; SAPHE, SAPC-HE, SAPHEBC, SAPCBC-HE; HE, HE-C, HE-BC, HE-CBC.
+        public string Name
+        {
+            get
+            {
+                if (!Modded) return Explosive ? "HE (game shell)" : "AP (game shell)";
+                if (Sphere) return Explosive ? "Explosive ball" : "Solid ball";
+                if (FillerPercent <= 0f)
+                    return ApCap ? (Windshield ? "APCBC" : "APC") : (Windshield ? "APBC" : "AP");
+                if (FillerPercent <= ApheMaxFiller)
+                    return ApCap ? (Windshield ? "APCBC-HE" : "APC-HE") : (Windshield ? "APHEBC" : "APHE");
+                // The same pattern as the AP family: C = AP cap, BC = ballistic cap (windshield), CBC = both.
+                if (FillerPercent <= SapheMaxFiller)
+                    return ApCap ? (Windshield ? "SAPCBC-HE" : "SAPC-HE") : (Windshield ? "SAPHEBC" : "SAPHE");
+                return ApCap ? (Windshield ? "HE-CBC" : "HE-C") : (Windshield ? "HE-BC" : "HE");
+            }
+        }
+
+        public static ShellDesign FromCannon(CannonData data)
+        {
+            CannonTag tag = data != null && data.Part != null ? TagCodec.Parse(data.Part.Name).Cannon : null;
+            return Of(data, tag);
+        }
+
+        public static ShellDesign Of(CannonData data, CannonTag tag)
+        {
+            if (data == null) return Build(1f, false, false, 1f, tag);
+            return Build(data.CaliberInMilimeters, data.AmmoStyle == CannonData.ProjectileStyle.Sphere,
+                         data.AmmoType == CannonData.ProjectileType.Explosive, data.ProjectileVolume * GameShellDensity, tag);
+        }
+
+        // gameExplosive: the game's Projectile Type (what a cannon from before the shell settings, or one without a tag, fires).
+        // gameMassKg: the game's own shell (used when there is no tag).
+        public static ShellDesign Build(float caliberMm, bool sphere, bool gameExplosive, float gameMassKg, CannonTag tag)
+        {
+            ShellDesign design = new ShellDesign
+            {
+                CaliberMm = Mathf.Max(caliberMm, 1f),
+                Sphere = sphere,
+                HardnessBhn = tag != null
+                    ? tag.ShellBhn
+                    : ArmorFragmentsPlugin.DefaultShellHardness.Value / 100f * ArmorMaterial.ReferenceShellBhn,
+                Quality = tag != null ? tag.ShellQuality : ArmorMaterial.DefaultShellQuality,
+            };
+
+            if (tag == null)
+            {
+                // The game's own shell: a lead slug or ball of the game's size; explosive ones burst on contact.
+                design.LengthCalibers = design.Sphere ? 1f : 1.5f;
+                design.FillerPercent = gameExplosive ? ArmorFragmentsPlugin.FillerHE.Value : 0f;
+                design.Fuze = gameExplosive ? FuzeKind.Instant : FuzeKind.None;
+                design.CasingBrittleness = ArmorFragmentsPlugin.DefaultShellBrittleness.Value / 100f;
+                design.MassKg = Mathf.Max(gameMassKg, 0.001f);
+                return design;
+            }
+
+            design.Modded = true;
+            design.LengthCalibers = Mathf.Clamp(tag.LengthCalibers ?? DefaultLength, MinLength, MaxLength);
+            design.ApCap = tag.ApCap && !design.Sphere;
+            design.Windshield = tag.Windshield && !design.Sphere;
+
+            // Filler: as set; a cannon from before (no filler set, the game's Explosive type) keeps its kind's default.
+            float filler = tag.FillerPercent ?? (gameExplosive
+                ? (tag.Fuse.HasValue || tag.FuseDelayMs.HasValue ? ArmorFragmentsPlugin.FillerAPHE.Value : ArmorFragmentsPlugin.FillerHE.Value)
+                : 0f);
+            design.FillerPercent = Mathf.Clamp(filler, 0f, 50f);
+
+            if (!design.Explosive) design.Fuze = FuzeKind.None;
+            else if (tag.FuseDelayMs.HasValue || tag.Fuse.HasValue) design.Fuze = FuzeKind.Delay;
+            else design.Fuze = FuzeKind.Instant;
+            design.DelayMs = Mathf.Max(tag.FuseDelayMs ?? DefaultDelayMs, 0f);
+            design.SensitivityMm = Mathf.Max(tag.FuseSensitivityMm ?? DefaultSensitivityMm, 0f);
+            // The casing breaks up as its steel does: harder or poorer steel into more, smaller fragments (ArmorMaterial).
+            design.CasingBrittleness = 1f - ArmorMaterial.ShellToughness(design.HardnessBhn, design.Quality);
+
+            design.MassKg = MassOf(design);
+            return design;
+        }
+
+        // Steel with the filler's share of the mass at the explosive's density, plus the caps' steel.
+        private static float MassOf(ShellDesign design)
+        {
+            float d = design.CaliberMm / 1000f;
+            float volume = design.Sphere
+                ? Mathf.PI / 6f * d * d * d
+                : Mathf.PI * 0.25f * d * d * (design.LengthCalibers * d) * SlugSolidShare;
+            float f = Mathf.Clamp01(design.FillerPercent / 100f);
+            float density = 1f / (f / FillerDensity + (1f - f) / SteelDensity);
+            float caps = (design.ApCap ? ApCapShare : 0f) + (design.Windshield ? WindshieldShare : 0f);
+            return Mathf.Max(volume * density * (1f + caps), 0.001f);
+        }
+
+        // Fills in what the hit model needs to know about the shell (its mass and speed are the caller's).
+        public void Configure(ref ShellInfo shell)
+        {
+            shell.Hardness = Hardness;
+            shell.HardnessBhn = HardnessBhn;
+            shell.Quality = Quality;
+            shell.ApCap = ApCap;
+            shell.BluntNose = BluntNose;
+            shell.Explosive = Explosive;
+            shell.HasFuse = Fuze == FuzeKind.Delay;
+            shell.FuseDelay = DelayMs / 1000f;
+            shell.FuseSensitivityMm = SensitivityMm;
+            shell.FuseArmed = false;
+            shell.FuseLeft = 0f;
+            shell.FillerFraction = Explosive ? Mathf.Clamp01(FillerPercent / 100f) : 0f;
+            shell.Brittleness = Explosive ? CasingBrittleness : 0f;
+            if (Modded) shell.Custom = Nose;
+        }
+
+        // ---- The game's Projectile Type follows the filler ----------------------------------------------------------------
+
+        private static readonly FieldInfo ProjectileTypeField =
+            HarmonyLib.AccessTools.Field(typeof(CannonData), "_projectileType");
+
+        // A mod cannon's Projectile Type is not the player's to set: Explosive with any filler, Basic without. (It picks the game's own
+        // projectile; the mod's hit model reads the design.) True if it changed.
+        public static bool SyncGameType(CannonData data)
+        {
+            if (data == null || ProjectileTypeField == null || data.Part == null) return false;
+            CannonTag tag = TagCodec.Parse(data.Part.Name).Cannon;
+            if (tag == null) return false;
+            CannonData.ProjectileType wanted = Of(data, tag).Explosive ? CannonData.ProjectileType.Explosive : CannonData.ProjectileType.Basic;
+            if (data.AmmoType == wanted) return false;
+            ProjectileTypeField.SetValue(data, wanted);
+            return true;
+        }
+    }
+}

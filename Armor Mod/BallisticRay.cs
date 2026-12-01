@@ -169,6 +169,8 @@ namespace ArmorFragments
         {
             Burst burst = new Burst { FuseLeft = shell.FuseLeft };
             if (!shell.Explosive) return burst;
+            // A delay fuze that armor has not started yet: the shell flies on like a solid one (FragmentSpawner starts it at a plate).
+            if (shell.HasFuse && !shell.FuseArmed) return burst;
 
             float infinity = float.PositiveInfinity;
             float armorDistance = ray.Armor != null ? ray.Hit.distance : infinity;

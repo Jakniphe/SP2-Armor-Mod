@@ -191,8 +191,11 @@ namespace ArmorFragments
 
         // ---- What the model asks ------------------------------------------------------------------
 
-        // Is this point of the plate a hole? 'worldNormal' is the surface normal on the side that was hit.
-        public static bool InHole(PartScript part, Vector3 worldPoint, Vector3 worldNormal)
+        // Does something this wide pass through a hole here without touching metal? 'worldNormal' is the surface normal on the side that was
+        // hit; 'radius' (meters) is the shell's (0 for a point, such as a fragment). The shell's center and eight points around its edge must
+        // all lie in a hole (the holes of several hits together count as one opening). A shell wider than the hole, or overlapping its rim,
+        // meets the plate and widens the hole.
+        public static bool InHole(PartScript part, Vector3 worldPoint, Vector3 worldNormal, float radius = 0f)
         {
             if (States.Count == 0 || !Weakens) return false;
             PlateState state;
@@ -204,6 +207,18 @@ namespace ArmorFragments
             PlateGeometry g = state.Info.GeometryOf(axis);
             bool front = facing > 0f;
             Vector2 at = g.ToPlane(part.transform.InverseTransformPoint(worldPoint));
+            if (!InAnyHole(state, axis, front, at)) return false;
+            if (radius <= 0f) return true;
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * Mathf.PI / 4f;
+                if (!InAnyHole(state, axis, front, at + radius * new Vector2(Mathf.Cos(a), Mathf.Sin(a)))) return false;
+            }
+            return true;
+        }
+
+        private static bool InAnyHole(PlateState state, int axis, bool front, Vector2 at)
+        {
             foreach (Hole hole in state.Holes)
             {
                 if (hole.Axis != axis || hole.Front != front) continue;
@@ -235,7 +250,7 @@ namespace ArmorFragments
         {
             float factor = ThicknessFactor(part, tag.Thickness, worldPoint);
             if (factor > 0.999f) return tag;
-            return new ArmorTag { Thickness = tag.Thickness * factor, Hardness = tag.Hardness, Brittleness = tag.Brittleness };
+            return tag.Plate(tag.Thickness * factor);
         }
 
         // The same for a plain thickness (a face of a per-face block): the thickness left, in mm.
@@ -278,7 +293,7 @@ namespace ArmorFragments
         public static void OnImpact(PartScript part, ArmorTag armor, DamageKind kind, Vector3 point, Vector3 normalFacing,
                                     Vector3 direction, float caliberMeters, float strength, float angle, float delay,
                                     float shellMass = 0f, float speed = 0f, float keptEnergy = 1f, bool visualOnly = false, float deflection = 0f,
-                                    ShellProfile profile = default(ShellProfile))
+                                    ShellProfile profile = default(ShellProfile), bool apCap = false, bool shattered = false)
         {
             // A real shell has already arrived: its marks and effects come now, not when the (slowed) picture of its ray gets there. Only the
             // simulated shot, which is a replay, waits for its ray.
@@ -332,11 +347,14 @@ namespace ArmorFragments
                 PlateBrittleness = armor != null ? armor.Brittleness / 100f : 0.5f,
                 KeptEnergy = keptEnergy,
                 Deflection = deflection,
-                Profile = profile,
+                Profile = shattered ? ShellProfile.Blunt : profile,
+                ApCap = apCap,
+                Shattered = shattered,
             };
 
             if (Weakens && !visualOnly) Record(part, info, impact);   // a simulated shot only draws: it never changes the armor model
             if (Visuals) Show(part, new[] { impact }, delay);
+            if (Visuals && shattered) ShatterPits(part, info, impact, delay);
             if (!visualOnly && ArmorFragmentsPlugin.DamageMapsShareMarks.Value) MarksSync.Send(part, impact, delay);   // the other players see it too
         }
 
@@ -350,8 +368,44 @@ namespace ArmorFragments
             if (!Visuals && !Weakens) return;
             PlateInfo info = remoteInfo;
             if (info == null) return;
+            if (impact.Shattered) impact.Profile = ShellProfile.Blunt;
             if (Weakens) Record(part, info, impact);
             if (Visuals) Show(part, new[] { impact }, delay);
+            if (Visuals && impact.Shattered) ShatterPits(part, info, impact, delay);
+        }
+
+        // The nose of a shell that shatters on the face breaks into pieces that fly out sideways along the plate and pit it around the hit:
+        // most within about 2 calibers, leaning the way the shell was going on an oblique hit. Drawn from the impact's seed, so every
+        // player who sees the mark sees the same pits.
+        private const int ShatterPitCount = 14;
+
+        private static void ShatterPits(PartScript part, PlateInfo info, PlateImpact impact, float delay)
+        {
+            PitBuffer buffer;
+            if (!Pits.TryGetValue(part, out buffer)) Pits[part] = buffer = new PitBuffer();
+            buffer.Delay = Mathf.Min(buffer.Delay, delay);
+
+            System.Random random = new System.Random(impact.Seed ^ 0x5A7);
+            Vector2 along = new Vector2(impact.DirU, impact.DirV);
+            along = along.sqrMagnitude > 1e-6f ? along.normalized : Vector2.zero;
+            float lean = Mathf.Sin(Mathf.Clamp(impact.Angle, 0f, 80f) * Mathf.Deg2Rad);
+            for (int i = 0; i < ShatterPitCount && buffer.Impacts.Count < MaxPitsPerCloud; i++)
+            {
+                float a = (float)random.NextDouble() * 2f * Mathf.PI;
+                float r = impact.Caliber * (0.7f + 1.5f * Mathf.Sqrt((float)random.NextDouble()));
+                Vector2 offset = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r + along * (r * lean);
+                buffer.Impacts.Add(new PlateImpact
+                {
+                    Kind = DamageKind.Pit,
+                    Axis = impact.Axis,
+                    Front = impact.Front,
+                    U = impact.U + offset.x, V = impact.V + offset.y,
+                    Caliber = impact.Caliber * (0.06f + 0.10f * (float)random.NextDouble()),
+                    Strength = 0.3f + 0.5f * (float)random.NextDouble(),
+                    Thickness = impact.Thickness,
+                    Seed = unchecked(impact.Seed * 31 + i),
+                });
+            }
         }
 
         // When a mark or an effect shows: at once for a real shot (its time is the real one: the shell is already there), after the ray's own
@@ -537,7 +591,8 @@ namespace ArmorFragments
                     job.SimQuality = quality;
                     job.AutoQuality = ArmorFragmentsPlugin.SimAutoQuality.Value;
                     job.TimeLimitMs = Mathf.RoundToInt(ArmorFragmentsPlugin.SimTimeLimit.Value * 1000f);
-                    job.ResistanceJPerM3 = ArmorFragmentsPlugin.ArmorResistance.Value * 1e7f;   // J per mm per cm2 -> J per m3
+                    // What a cubic meter of plate costs this shell (de Marre, as the energy model has it), so the simulation agrees with it.
+                    job.ResistanceJPerM3 = SimBridge.ResistanceFor(impacts[0], ArmorFragmentsPlugin.ArmorResistance.Value * 1e7f);
                     job.Threads = ArmorFragmentsPlugin.SimThreads.Value;
                     job.UseGpu = ArmorFragmentsPlugin.UseGpu.Value;
                     job.SimCracks = ArmorFragmentsPlugin.SimCracks.Value;

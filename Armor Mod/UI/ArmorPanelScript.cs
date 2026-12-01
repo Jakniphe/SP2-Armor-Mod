@@ -249,7 +249,7 @@ namespace ArmorFragments.UI
             FloatSetting(ArmorFragmentsPlugin.DefaultShellHardness, "Default shell hardness",
                 "Shell hardness for cannons without a [CAN k=] tag. Used for the ricochet angle.", 5f, " %");
             FloatSetting(ArmorFragmentsPlugin.ArmorResistance, "Armor resistance",
-                "Energy armor takes, per mm of thickness crossed per cm2 of shell area. About 600 matches real steel.", 5f, " J/mm/cm2");
+                "Energy armor takes from a fragment, per mm of thickness crossed per cm2 of its area. Shells go by the de Marre formula.", 5f, " J/mm/cm2");
             FloatSetting(ArmorFragmentsPlugin.RicochetFriction, "Ricochet friction",
                 "Share of the sliding energy a shell loses in a ricochet.", 0.05f, "");
             FloatSetting(ArmorFragmentsPlugin.RicochetRandomness, "Ricochet randomness",
@@ -277,8 +277,7 @@ namespace ArmorFragments.UI
             FloatSetting(ArmorFragmentsPlugin.MaxDeflection, "Max deflection",
                 "Most a plate turns an armor-piercing shell that goes through it (degrees). The real turn grows with the hit angle, the plate's hardness and thickness.", 0.5f, " deg");
             IntSetting(ArmorFragmentsPlugin.MaxPlates, "Max plates",
-                "Most plates one armor-piercing shell is resolved against (it flies on after each).");
-            FloatSetting(ArmorFragmentsPlugin.SimpleFragmentArea, "Simple fragment area",
+                "Most plates one armor-piercing shell is resolved against (it flies on after each).");            FloatSetting(ArmorFragmentsPlugin.SimpleFragmentArea, "Simple fragment area",
                 "Cross-section of every fragment in simple mode.", 0.1f, " cm2");
             IntSetting(ArmorFragmentsPlugin.MaxPartsPerFragment, "Parts per fragment",
                 "Most parts one fragment may cross.");
@@ -514,7 +513,7 @@ namespace ArmorFragments.UI
             IntSetting(ArmorFragmentsPlugin.MaxRicochets, "Max ricochets",
                 "How many times one ray may bounce. The bounce off the armor counts as the first. 0 turns ricochets off.");
             FloatSetting(ArmorFragmentsPlugin.ArmorRicochetAngle, "Armor angle",
-                "Reference critical angle (equal hardness, 800 m/s). Hardness, speed and overmatch move it.", 1f, " deg");
+                "Reference critical angle (equal hardness, 800 m/s). Hardness, speed, the nose and a thin plate move it.", 1f, " deg");
             FloatSetting(ArmorFragmentsPlugin.ArmorRicochetMultiplier, "Armor multiplier",
                 "Multiplies the armor angle. Above 1 the armor takes steeper hits before ricocheting.", 0.05f, "x");
             FloatSetting(ArmorFragmentsPlugin.FragmentRicochetAngle, "Fragment angle",
