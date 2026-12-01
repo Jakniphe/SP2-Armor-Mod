@@ -7,9 +7,9 @@ namespace ArmorFragments
     // One round of ammunition as an ammo rack stores it: a solid cylinder made of the cartridge case
     // and the shell in front of it.
     //
-    //  - Shell: the game's own projectile. Its mass is the cannon's ProjectileVolume x 11342 kg/m3 (the
-    //    density CannonScript.Fire uses), its length 1.5 calibers for a Slug and 1 caliber for a Sphere
-    //    (the shapes CannonData.ProjectileVolume assumes).
+    //  - Shell: the cannon's shell design (ShellDesign): its mass, and its length less the part of it that sits inside the case
+    //    (SeatCalibers). A cannon without a [CAN] tag has the game's own shell (ProjectileVolume x 11342 kg/m3, 1.5 calibers
+    //    long for a Slug and 1 caliber for a Sphere).
     //  - Case: wider than the shell (CaseDiameterRatio x caliber) and long enough to hold the propellant.
     //    Propellant grows with the muzzle energy, so a faster gun has a longer round, like real guns:
     //    about 2 litres of case per MJ, calibrated on the Pz III's two 50 mm guns (KwK 38 L/42: 2.06 kg at
@@ -28,8 +28,8 @@ namespace ArmorFragments
         public float CaseLength;    // m
         public float ShellLength;   // m
 
-        // The density the game gives every cannon shell (CannonScript.Fire: volume x 11342 x 0.01).
-        public const float ShellDensity = 11342f;
+        // How deep a designed shell's base sits inside the case, in calibers (a 75 mm APCBC round: 0.7).
+        public const float SeatCalibers = 0.7f;
 
         public float Length
         {
@@ -71,16 +71,19 @@ namespace ArmorFragments
         public static AmmoRound FromCannon(CannonData cannon)
         {
             float caliber = Mathf.Max(cannon.CaliberInMilimeters, 1f) / 1000f;   // m
-            bool slug = cannon.AmmoStyle.ToString() == "Slug";
+            ShellDesign design = ShellDesign.FromCannon(cannon);
+            bool slug = !design.Sphere;
 
             AmmoRound round = new AmmoRound
             {
                 CaliberMm = caliber * 1000f,
                 Slug = slug,
-                ShellMass = cannon.ProjectileVolume * ShellDensity,
+                ShellMass = design.MassKg,
                 Velocity = cannon.ProjectileVelocity,
                 Diameter = caliber * ArmorFragmentsPlugin.CaseDiameterRatio.Value,
-                ShellLength = slug ? 1.5f * caliber : caliber,
+                ShellLength = design.Modded && slug
+                    ? Mathf.Max(design.LengthM - SeatCalibers * caliber, 0.5f * caliber)
+                    : (slug ? 1.5f * caliber : caliber),
             };
 
             float caseArea = Mathf.PI * 0.25f * round.Diameter * round.Diameter;               // m2

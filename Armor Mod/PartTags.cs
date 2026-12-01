@@ -19,19 +19,48 @@ namespace ArmorFragments
     internal sealed class ArmorTag
     {
         public float Thickness = 20f;   // t: millimeters (whole block; in a face's plate, that face's thickness)
-        public float Hardness = 100f;   // h: percent, 100 = reference steel (ricochet)
-        public float Brittleness = 50f; // b: percent, how easily the plate shatters into fragments
         public float[] Faces;           // millimeters per face, indexed by BlockFace (null = whole block)
+
+        // The steel (see ArmorMaterial). Older h= and b= are not read: such armor is rolled armor plate.
+        public float HardnessBhn = ArmorMaterial.ReferenceBhn;            // n: Brinell hardness
+        public float Quality = ArmorMaterial.DefaultPlateQuality;         // u: percent
+        public bool FaceHardened;                                         // x=1: a very hard face on this steel
 
         public bool PerFace
         {
             get { return Faces != null; }
         }
 
+        // The hardness the plate presents to a shell (its face's, if face-hardened), in the hit model's percent scale (100 = rolled armor).
+        public float Hardness
+        {
+            get { return ArmorMaterial.PlatePercent(FaceBhn); }
+        }
+
+        public float FaceBhn
+        {
+            get { return ArmorMaterial.FaceHardness(HardnessBhn, FaceHardened); }
+        }
+
+        // How easily the plate shatters into spall, percent (from its hardness and quality).
+        public float Brittleness
+        {
+            get { return ArmorMaterial.PlateBrittleness(HardnessBhn, Quality, FaceHardened) * 100f; }
+        }
+
         // One face's plate: this armor's material with that face's thickness.
         public ArmorTag Plate(float thicknessMm)
         {
-            return new ArmorTag { Thickness = thicknessMm, Hardness = Hardness, Brittleness = Brittleness };
+            ArmorTag plate = new ArmorTag { Thickness = thicknessMm };
+            plate.CopyMaterial(this);
+            return plate;
+        }
+
+        public void CopyMaterial(ArmorTag from)
+        {
+            HardnessBhn = from.HardnessBhn;
+            Quality = from.Quality;
+            FaceHardened = from.FaceHardened;
         }
     }
 
@@ -40,15 +69,26 @@ namespace ArmorFragments
     // So is an old f= (fragment count): how many fragments a plate makes is the plate's doing.)
     internal sealed class CannonTag
     {
-        public float ShellHardness = 100f; // k: percent, 100 = reference (ricochet)
+        // The shell's steel (see ArmorMaterial). An older k= (a percent) is not read: such a cannon's shell is a hardened AP shell.
+        public float ShellBhn = ArmorMaterial.ReferenceShellBhn;          // n: Brinell hardness of the nose
+        public float ShellQuality = ArmorMaterial.DefaultShellQuality;    // u: percent
 
         // r: part ids of the ammo racks it draws from, comma-separated (empty = the game's Ammo Count).
         public List<int> Racks = new List<int>();
 
-        // Explosive ammunition only (the game's Projectile Type: Explosive):
-        public float? Fuse;                // z: meters after the impact at which the shell bursts (none = no fuse: HE)
-        public float? FillerPercent;       // e: explosive filler, percent of the shell's mass (none = the kind's default)
-        public float? Brittleness;         // q: how easily the casing breaks into small fragments, percent (none = the setting's default)
+        // The shell's build (see ShellDesign):
+        public float? LengthCalibers;      // l: the shell's length in calibers (none = ShellDesign.DefaultLength)
+        public bool ApCap;                 // c=1: a cap of softer steel over the hard nose
+        public bool Windshield;            // w=1: a thin hollow ballistic cap over the nose (or over the AP cap)
+        public float? FillerPercent;       // e: explosive filler, percent of the shell's mass (0 or none = a solid shell)
+
+        // Explosive shells (any filler):
+        public float? FuseDelayMs;         // d: a base fuze with this delay, milliseconds (none = an instant nose fuze)
+        public float? FuseSensitivityMm;   // s: armor (mm along the shell's path) it takes to start the delay fuze (none = the default)
+        // (How finely the casing breaks up follows from the shell's steel, n= and u=; an older q= is not read.)
+
+        // Older names: z = a fuse as meters after the impact (read as a delay fuze with the default delay).
+        public float? Fuse;
     }
 
     // Fuselage used as an ammo rack: it holds the rounds of the cannons that list it in [CAN r=] (see AmmoRacks.cs).
@@ -198,8 +238,9 @@ namespace ArmorFragments
                     tags.Armor = new ArmorTag
                     {
                         Thickness = Get(values, "t", 20f),
-                        Hardness = Get(values, "h", 100f),
-                        Brittleness = Get(values, "b", 50f),
+                        HardnessBhn = Mathf.Clamp(Get(values, "n", ArmorMaterial.ReferenceBhn), ArmorMaterial.MinPlateBhn, ArmorMaterial.MaxPlateBhn),
+                        Quality = Mathf.Clamp(Get(values, "u", ArmorMaterial.DefaultPlateQuality), 0f, 100f),
+                        FaceHardened = Get(values, "x", 0f) > 0.5f,
                         Faces = ReadFaces(values),
                     };
                 }
@@ -207,10 +248,15 @@ namespace ArmorFragments
                 {
                     tags.Cannon = new CannonTag
                     {
-                        ShellHardness = Get(values, "k", 100f),
+                        ShellBhn = Mathf.Clamp(Get(values, "n", ArmorMaterial.ReferenceShellBhn), ArmorMaterial.MinShellBhn, ArmorMaterial.MaxShellBhn),
+                        ShellQuality = Mathf.Clamp(Get(values, "u", ArmorMaterial.DefaultShellQuality), 0f, 100f),
+                        LengthCalibers = Optional(values, "l"),
+                        ApCap = Get(values, "c", 0f) > 0.5f,
+                        Windshield = Get(values, "w", 0f) > 0.5f,
+                        FuseDelayMs = Optional(values, "d"),
+                        FuseSensitivityMm = Optional(values, "s"),
                         Fuse = Optional(values, "z"),
                         FillerPercent = Optional(values, "e"),
-                        Brittleness = Optional(values, "q"),
                         Racks = ReadIds(ReadText(block.Groups[2].Value, "r")),
                     };
                 }
@@ -290,13 +336,18 @@ namespace ArmorFragments
 
             if (tags.Armor != null)
                 Append(name, "[ARM" + (tags.Armor.PerFace ? "" : " t=" + Number(tags.Armor.Thickness)) +
-                       " h=" + Number(tags.Armor.Hardness) + " b=" + Number(tags.Armor.Brittleness) +
+                       " n=" + Number(tags.Armor.HardnessBhn) + " u=" + Number(tags.Armor.Quality) +
+                       (tags.Armor.FaceHardened ? " x=1" : "") +
                        FacePairs(tags.Armor.Faces) + "]");
             if (tags.Cannon != null)
-                Append(name, "[CAN k=" + Number(tags.Cannon.ShellHardness) +
+                Append(name, "[CAN n=" + Number(tags.Cannon.ShellBhn) + " u=" + Number(tags.Cannon.ShellQuality) +
+                       (tags.Cannon.LengthCalibers.HasValue ? " l=" + Number(tags.Cannon.LengthCalibers.Value) : "") +
+                       (tags.Cannon.ApCap ? " c=1" : "") +
+                       (tags.Cannon.Windshield ? " w=1" : "") +
+                       (tags.Cannon.FuseDelayMs.HasValue ? " d=" + Number(tags.Cannon.FuseDelayMs.Value) : "") +
+                       (tags.Cannon.FuseSensitivityMm.HasValue ? " s=" + Number(tags.Cannon.FuseSensitivityMm.Value) : "") +
                        (tags.Cannon.Fuse.HasValue ? " z=" + Number(tags.Cannon.Fuse.Value) : "") +
                        (tags.Cannon.FillerPercent.HasValue ? " e=" + Number(tags.Cannon.FillerPercent.Value) : "") +
-                       (tags.Cannon.Brittleness.HasValue ? " q=" + Number(tags.Cannon.Brittleness.Value) : "") +
                        IdsPair(tags.Cannon.Racks) + "]");
             if (tags.Module != null)
                 Append(name, string.IsNullOrEmpty(tags.Module.Variable)

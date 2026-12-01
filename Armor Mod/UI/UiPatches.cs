@@ -47,6 +47,11 @@ namespace ArmorFragments.UI
                 __result = ArmorPanel.BuildDesignerSectionLayout();
                 return false;
             }
+            if (path == ShellPanel.XmlPath)
+            {
+                __result = ShellPanel.BuildLayout();
+                return false;
+            }
             return true;                                         // not ours: run the original
         }
 

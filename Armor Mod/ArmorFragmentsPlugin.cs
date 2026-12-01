@@ -686,11 +686,8 @@ namespace ArmorFragments
                     new AcceptableValueRange<float>(10f, 3000f)));
             ArmorResistance = Config.Bind("Energy", "ArmorResistance", 600f,
                 new ConfigDescription(
-                    "How much energy armor takes, in joules per mm of thickness crossed per cm2 of shell area. " +
-                    "Opening a plug of steel only needs about 40, but real shells lose most of their energy to " +
-                    "deformation and heat, so about 600 matches real penetration (a 40 mm shell at 1000 m/s " +
-                    "goes through roughly 50-60 mm of steel). The shell is blocked if its energy is lower than " +
-                    "resistance x thickness (divided by cos of the angle) x shell area.",
+                    "How much energy armor takes from a FRAGMENT, in joules per mm of thickness crossed per cm2 of its area " +
+                    "(times the fragment armor factor). Shells go by the de Marre formula instead (EnergyModel).",
                     new AcceptableValueRange<float>(0.1f, 2000f)));
             RicochetFriction = Config.Bind("Energy", "RicochetFriction", 0.2f,
                 new ConfigDescription("Share of the sliding energy a shell loses in a ricochet (it keeps sin^2 of the angle, minus this).",
@@ -891,7 +888,7 @@ namespace ArmorFragments
                     "Most plates one armor-piercing shell may be resolved against (it flies on after each plate it " +
                     "goes through, so spaced armor counts plate by plate).",
                     new AcceptableValueRange<int>(1, 10)));
-            SimShellFuse = Config.Bind("Simulation", "SimulatedShellFuse", false,
+            SimShellFuse =Config.Bind("Simulation", "SimulatedShellFuse", false,
                 "Simulated explosive shell: on = it has a fuse (APHE: goes through armor and bursts inside), off = no fuse (HE: bursts on the first thing it touches).");
             SimShellFuseDistance = Config.Bind("Simulation", "SimulatedShellFuseDistance", 0.5f,
                 new ConfigDescription("Fuse of the simulated explosive shell: meters after the first impact at which it bursts.",
@@ -1058,8 +1055,7 @@ namespace ArmorFragments
                 FillerHE, FillerAPHE, GurneySpeed, DetonationSidewaysBias, DefaultFuse,
                 FragmentArmorFactor, DefaultShellBrittleness, DamageMapsWeakenArmor,
                 SimpleFragmentArea, MaxPartsPerFragment, SpreadBaseAngle, AxisTilt, SpreadAnisotropy,
-                MaxDeflection, MaxPlates, MaxRicochets, ArmorRicochetAngle, ArmorRicochetMultiplier,
-                FragmentRicochetAngle, FragmentRicochetMultiplier,
+                MaxDeflection, MaxPlates, MaxRicochets, ArmorRicochetAngle, ArmorRicochetMultiplier,                FragmentRicochetAngle, FragmentRicochetMultiplier,
                 AmmoRacksEnabled, CaseDiameterRatio, CaseLitresPerMJ, RoundSpacingPercent,
                 CookOffEnergyKJ, CookOffDirectHit, CookOffBurnSeconds, CookOffTNTEfficiency, CookOffWreckKPa, CookOffDamageKPa, CookOffArmorHalvingMm,
                 BlastStrength, BlastType, MaxBlastLb, BlastVisualPercent,

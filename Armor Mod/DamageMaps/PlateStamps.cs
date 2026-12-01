@@ -38,6 +38,8 @@ namespace ArmorFragments
         public float KeptEnergy;       // ricochet: the share of its energy the shell keeps
         public float Deflection;       // degrees: how far the plate turns a shell that goes through it (the energy model's number)
         public ShellProfile Profile;   // the shape of the shell's nose (how the metal is pushed aside; whether it tears into petals or shears out a plug)
+        public bool ApCap;             // the shell has an AP cap (the slope effect: EnergyModel.SlopeMultiplier)
+        public bool Shattered;         // the shell broke up on the face: its pieces strike as a blunt mass, with a ragged rim and pits around
     }
 
     // The atlases a vehicle's plates are drawn into (one rectangle at a time).

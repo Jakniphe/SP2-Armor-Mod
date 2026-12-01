@@ -29,10 +29,9 @@ namespace ArmorFragments
             ArmorTag copy = new ArmorTag
             {
                 Thickness = armor.Thickness,
-                Hardness = armor.Hardness,
-                Brittleness = armor.Brittleness,
                 Faces = armor.Faces != null ? (float[])armor.Faces.Clone() : null,
             };
+            copy.CopyMaterial(armor);
             if (copy.Faces == null || axis < 0) return copy;
 
             int a, b;
@@ -114,10 +113,15 @@ namespace ArmorFragments
                 {
                     CannonTag cannon = new CannonTag
                     {
-                        ShellHardness = tags.Cannon.ShellHardness,
+                        ShellBhn = tags.Cannon.ShellBhn,
+                        ShellQuality = tags.Cannon.ShellQuality,
+                        LengthCalibers = tags.Cannon.LengthCalibers,
+                        ApCap = tags.Cannon.ApCap,
+                        Windshield = tags.Cannon.Windshield,
+                        FuseDelayMs = tags.Cannon.FuseDelayMs,
+                        FuseSensitivityMm = tags.Cannon.FuseSensitivityMm,
                         Fuse = tags.Cannon.Fuse,
                         FillerPercent = tags.Cannon.FillerPercent,
-                        Brittleness = tags.Cannon.Brittleness,
                     };
                     cannon.Racks.AddRange(MapRacks(assembly, tags.Cannon.Racks, partner.PartScript.transform.position));
                     theirs.Cannon = cannon;

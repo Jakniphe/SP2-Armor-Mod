@@ -124,13 +124,15 @@ namespace ArmorFragments
             }
 
             // The imaginary cannon has no properties of its own (the shell does), except what a real cannon's
-            // [CAN] tag adds for explosive ammunition: the fuse (z=) and the casing's brittleness (q=).
+            // [CAN] tag adds for explosive ammunition: a delay fuze (its delay: the time the shell takes to fly the simulated fuse
+            // distance) and the casing's brittleness.
             bool explosive = ArmorFragmentsPlugin.SimShellExplosive.Value;
             CannonTag cannon = explosive
                 ? new CannonTag
                 {
-                    Fuse = ArmorFragmentsPlugin.SimShellFuse.Value ? ArmorFragmentsPlugin.SimShellFuseDistance.Value : (float?)null,
-                    Brittleness = ArmorFragmentsPlugin.SimShellBrittleness.Value,
+                    FuseDelayMs = ArmorFragmentsPlugin.SimShellFuse.Value
+                        ? ArmorFragmentsPlugin.SimShellFuseDistance.Value / Mathf.Max(ArmorFragmentsPlugin.SimShellVelocity.Value, 1f) * 1000f
+                        : (float?)null,
                 }
                 : null;
             ShellInfo shell = new ShellInfo
@@ -141,6 +143,11 @@ namespace ArmorFragments
                 Hardness = ArmorFragmentsPlugin.SimShellHardness.Value,
             };
             Ammunition.Configure(ref shell, explosive, cannon);
+            // The simulated shell's own hardness setting (percent of a hardened AP nose) wins over the design's.
+            shell.Hardness = ArmorFragmentsPlugin.SimShellHardness.Value;
+            shell.HardnessBhn = shell.Hardness / 100f * ArmorMaterial.ReferenceShellBhn;
+            // ... and so does its casing brittleness setting.
+            if (shell.Explosive) shell.Brittleness = Mathf.Clamp01(ArmorFragmentsPlugin.SimShellBrittleness.Value / 100f);
 
             // The shell flies through every part that is not armor (leaving energy in each) and stops
             // at the first armor part, at anything that is not a part (like the ground), or when it

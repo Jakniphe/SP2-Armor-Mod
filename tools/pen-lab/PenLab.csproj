@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The pen lab: the mod's shell-against-plate rules outside the game, on a page to eyeball. It compiles the mod's own sources (shell
+    design, air drag, materials, the hit decisions, the energy model, the tags), so what it shows is what the game decides, not a copy.
+    Unity, BepInEx and the game's cannon are replaced by small stand-ins (Stubs/). The mod's default settings are read from the
+    Config.Bind lines of Armor Mod/ArmorFragmentsPlugin.cs, embedded when it is built. See README.md.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>PenLab</AssemblyName>
+    <RootNamespace>PenLab</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0649;CS0169;CS0414;CS8019;CS0219;CS0067;CS0162</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="LabServer.cs" />
+    <Compile Include="Engine.cs" />
+    <Compile Include="Stubs/*.cs" />
+    <!-- The mod's own code -->
+    <Compile Include="../../Armor Mod/ArmorMaterial.cs" />
+    <Compile Include="../../Armor Mod/EnergyModel.cs" />
+    <Compile Include="../../Armor Mod/ImpactRules.cs" />
+    <Compile Include="../../Armor Mod/ShellDesign.cs" />
+    <Compile Include="../../Armor Mod/ShellAero.cs" />
+    <Compile Include="../../Armor Mod/Ammunition.cs" />
+    <Compile Include="../../Armor Mod/PartTags.cs" />
+    <Compile Include="../../Armor Mod/Sim/ShellProfile.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot/index.html" LogicalName="index.html" />
+    <EmbeddedResource Include="../../Armor Mod/ArmorFragmentsPlugin.cs" LogicalName="ArmorFragmentsPlugin.cs" />
+  </ItemGroup>
+</Project>

@@ -286,15 +286,14 @@ namespace ArmorFragments
                 AmmoRound round;
                 if (cannon == null || !AmmoRound.TryFromPart(part, out round)) continue;
 
-                bool explosive = false;
+                string kind = "AP";
                 foreach (PartModifierData modifier in pair.Key.Modifiers)
                 {
                     CannonData data = modifier as CannonData;
                     if (data == null) continue;
-                    explosive = data.AmmoType == CannonData.ProjectileType.Explosive;
+                    kind = ShellDesign.Of(data, pair.Value.Cannon).Name;
                     break;
                 }
-                string kind = Ammunition.NameOf(Ammunition.KindOf(explosive, pair.Value.Cannon));
 
                 Feed feed = new Feed
                 {
@@ -655,16 +654,15 @@ namespace ArmorFragments
                 AmmoRound round;
                 if (AmmoRound.TryFromPart(part, out round))
                 {
-                    bool explosive = false;
+                    string kind = "AP";
                     foreach (PartModifierData modifier in data.Modifiers)
                     {
                         CannonData cannonData = modifier as CannonData;
                         if (cannonData == null) continue;
-                        explosive = cannonData.AmmoType == CannonData.ProjectileType.Explosive;
+                        kind = ShellDesign.Of(cannonData, TagCodec.Parse(data.Name).Cannon).Name;
                         break;
                     }
-                    name = round.CaliberMm.ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + "mm " +
-                           Ammunition.NameOf(Ammunition.KindOf(explosive, TagCodec.Parse(data.Name).Cannon));
+                    name = round.CaliberMm.ToString("F0", System.Globalization.CultureInfo.InvariantCulture) + "mm " + kind;
                 }
                 into.Add(new RackHud
                 {
@@ -1829,7 +1827,27 @@ namespace ArmorFragments
                                     ref Func<bool> __result)
         {
             CannonData cannon = __instance as CannonData;
-            if (cannon == null || property == null || property.Member == null || property.Member.Name != "_ammoCount") return;
+            if (cannon == null || property == null || property.Member == null) return;
+
+            // A mod cannon's Projectile Type follows its shell's filler (ShellDesign.SyncGameType): not shown.
+            if (property.Member.Name == "_projectileType")
+            {
+                Func<bool> shown = __result;
+                __result = () =>
+                {
+                    if (shown != null && !shown()) return false;
+                    try
+                    {
+                        return cannon.Part == null || TagCodec.Parse(cannon.Part.Name).Cannon == null;
+                    }
+                    catch (Exception)
+                    {
+                        return true;
+                    }
+                };
+                return;
+            }
+            if (property.Member.Name != "_ammoCount") return;
 
             Func<bool> original = __result;
             __result = () =>

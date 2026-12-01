@@ -267,14 +267,15 @@ namespace ArmorFragments
             }
             if (velocity.sqrMagnitude < 1f) return;
 
+            // The shooter does not run the mod, so the shell that flew is the game's own (its mass: the game's volume x lead density); what it
+            // is made of (kind, fuze, filler) is the cannon's shell design.
             ShellInfo shell = new ShellInfo
             {
-                Mass = data.ProjectileVolume * 11342f,   // kg: the game's volume x lead density (it then stores it at 1/100)
+                Mass = data.ProjectileVolume * ShellDesign.GameShellDensity,
                 Speed = velocity.magnitude,
                 CaliberMm = data.CaliberInMilimeters,
-                Hardness = cannon.ShellHardness,
             };
-            Ammunition.Configure(ref shell, data.AmmoType == CannonData.ProjectileType.Explosive, cannon);
+            ShellDesign.Of(data, cannon).Configure(ref shell);
             Vector3 direction = velocity.normalized;
             float angle = Vector3.Angle(direction, hit.Normal);
             angle = Mathf.Min(angle, 180f - angle);

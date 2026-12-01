@@ -26,10 +26,19 @@ namespace ArmorFragments
                                    out bool __state)
         {
             __state = false;
-            if (collision.contactCount == 0) return;
+            if (collision.contactCount == 0)
+            {
+                ArmorFragmentsPlugin.Log.LogInfo("[SHOT] shell " + __instance.GetInstanceID() + " touched '" +
+                    (collision.collider != null ? collision.collider.name : "?") + "' with no contact point: not resolved");
+                return;
+            }
 
             ContactPoint contact = collision.GetContact(0);
-            if (contact.otherCollider == null) return;
+            if (contact.otherCollider == null)
+            {
+                ArmorFragmentsPlugin.Log.LogInfo("[SHOT] shell " + __instance.GetInstanceID() + " touched something with no collider: not resolved");
+                return;
+            }
 
             // A crew member on the way to this surface, in the same physics step (crew have no colliders): he is
             // what the shell meets first.
@@ -240,30 +249,26 @@ namespace ArmorFragments
 
             float caliber = projectile.transform.localScale.x * 1000f;
             bool explosive = ProjectileIsExplosive(projectile);   // if the cannon is gone, from the shell itself
+            CannonData data = null;
             if (cannonScript != null && cannonScript.PartScript != null)
             {
                 foreach (PartModifierData modifier in cannonScript.PartScript.Part.Modifiers)
                 {
-                    CannonData data = modifier as CannonData;
-                    if (data != null)
-                    {
-                        caliber = data.CaliberInMilimeters;
-                        // The game's own 'Projectile Type' setting of the cannon: Basic or Explosive.
-                        explosive = data.AmmoType == CannonData.ProjectileType.Explosive;
-                        break;
-                    }
+                    data = modifier as CannonData;
+                    if (data != null) break;
                 }
             }
 
             ShellInfo shell = new ShellInfo
             {
-                Mass = body != null ? body.mass / GameMassScale : 1f,   // kilograms
+                // Kilograms. A mod cannon's shell had its designed mass set when it was fired (ShellDrag).
+                Mass = body != null ? body.mass / GameMassScale : 1f,
                 Speed = speed,
-                CaliberMm = caliber,
-                Hardness = cannonTag != null ? cannonTag.ShellHardness : ArmorFragmentsPlugin.DefaultShellHardness.Value,
+                CaliberMm = data != null ? data.CaliberInMilimeters : caliber,
             };
-            // Explosive or not, its fuse and its filler (from the cannon's [CAN] tag and the settings).
-            Ammunition.Configure(ref shell, explosive, cannonTag);
+            // Its kind, fuze, filler and casing: the cannon's shell design (the game's own shell for a cannon without a tag).
+            if (data != null) ShellDesign.Of(data, cannonTag).Configure(ref shell);
+            else Ammunition.Configure(ref shell, explosive, cannonTag);
             return shell;
         }
 

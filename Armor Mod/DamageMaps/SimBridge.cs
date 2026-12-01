@@ -15,6 +15,28 @@ namespace ArmorFragments
             return impact.ShellMass > 0f && impact.Speed > 1f && impact.Caliber > 0f;
         }
 
+        // What a cubic meter of this plate costs this shell in the simulation, so that it agrees with the energy model about whether the
+        // shell gets through: the energy the model has the plate take (EnergyModel.ArmorAbsorption), spread over the plug the
+        // shell pushes out (its cross-section x the plate along its path). 'fallback' when the impact says too little.
+        public static float ResistanceFor(PlateImpact impact, float fallback)
+        {
+            if (impact.ShellMass <= 0f || impact.Speed <= 1f || impact.Caliber <= 0f || impact.Thickness <= 0f) return fallback;
+            float caliberMm = impact.Caliber * 1000f;
+            float slant = Mathf.Max(Mathf.Cos(impact.Angle * Mathf.Deg2Rad), 0.1f);
+            float alongMm = impact.Thickness * 1000f / slant;
+            ArmorTag plate = new ArmorTag
+            {
+                Thickness = impact.Thickness * 1000f,
+                HardnessBhn = impact.PlateHardness / 100f * ArmorMaterial.ReferenceBhn,
+                Quality = ArmorMaterial.DefaultPlateQuality,
+            };
+            ShellInfo shell = new ShellInfo { Mass = impact.ShellMass, Speed = impact.Speed, CaliberMm = caliberMm, ApCap = impact.ApCap };
+            float resistingMm;
+            float absorbed = EnergyModel.ArmorAbsorption(plate, shell, impact.Angle, out resistingMm);
+            float plugM3 = Mathf.PI * 0.25f * impact.Caliber * impact.Caliber * alongMm / 1000f;
+            return plugM3 > 1e-9f ? Mathf.Max(absorbed / plugM3, 1f) : fallback;
+        }
+
         public static ImpactSimInput InputFor(PlateImpact impact, int quality, int timeLimitMs, float resistanceJPerM3)
         {
             return new ImpactSimInput
@@ -81,6 +103,12 @@ namespace ArmorFragments
             float plug = through ? PlugShare(impact) : 0.5f;
             float petalAmount = Mathf.Clamp01((0.5f - plug) * 2f), plugAmount = Mathf.Clamp01((plug - 0.5f) * 2f);
             ragged *= 1f + 0.8f * petalAmount - 0.8f * plugAmount;
+            // A shattered shell's pieces tear the edge unevenly and crack the face around it.
+            if (impact.Shattered && smooth)
+            {
+                ragged = Mathf.Max(ragged, 0.35f + 0.2f * Mathf.Clamp01(impact.PlateBrittleness));
+                grooveDepth *= 1.8f;
+            }
             float edgeShift = through ? impact.Caliber * (0.05f * plugAmount - 0.06f * petalAmount) : 0f;   // plug: a hole of the full caliber; petals: smaller (they fold in)
             for (int y = y0; y < y1; y++)
             {

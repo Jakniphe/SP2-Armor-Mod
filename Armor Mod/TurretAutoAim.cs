@@ -31,8 +31,10 @@ namespace ArmorFragments
         public Vector3 Muzzle;     // where it starts
         public Vector3 Carrier;    // the vehicle's own velocity, which the shell has too
         public float Speed;        // muzzle velocity, m/s
-        public float Drag;         // the shell's linear damping (the game's rigidbody)
+        public float Drag;         // the shell's linear damping (the game's rigidbody), when the mod's air drag does not fly it
         public float Lifetime;     // seconds before it is gone
+        public bool AirDrag;       // the mod's air drag flies it (ShellAero) instead of the damping
+        public ShellAero Aero;
     }
 
     internal struct AimSolution
@@ -166,26 +168,34 @@ namespace ArmorFragments
                 Rigidbody body = prefab != null ? prefab.GetComponent<Rigidbody>() : null;
                 dragOf[cannon] = drag = body != null ? body.linearDamping : 0f;
             }
+            PartScript part = cannon.PartScript;
+            CannonData data = null;
+            if (part != null && part.Part != null)
+            {
+                foreach (PartModifierData modifier in part.Part.Modifiers)
+                {
+                    data = modifier as CannonData;
+                    if (data != null) break;
+                }
+            }
             float life;
             if (!lifetimeOf.TryGetValue(cannon, out life))
             {
                 life = MaxFlightSeconds;
-                PartScript part = cannon.PartScript;
-                if (part != null && part.Part != null)
-                {
-                    foreach (PartModifierData modifier in part.Part.Modifiers)
-                    {
-                        CannonData data = modifier as CannonData;
-                        if (data != null)
-                        {
-                            if (data.ProjectileLifetime > 0f) life = Mathf.Min(life, data.ProjectileLifetime);
-                            break;
-                        }
-                    }
-                }
+                if (data != null && data.ProjectileLifetime > 0f) life = Mathf.Min(life, data.ProjectileLifetime);
                 lifetimeOf[cannon] = life;
             }
-            return new ShellModel { Muzzle = cannon.TipPosition, Carrier = carrier, Speed = cannon.ProjectileVelocity, Drag = drag, Lifetime = life };
+            ShellModel shell = new ShellModel { Muzzle = cannon.TipPosition, Carrier = carrier, Speed = cannon.ProjectileVelocity, Drag = drag, Lifetime = life };
+
+            // The mod's air drag flies the shells of tagged cannons (ShellDrag switches the damping off on them).
+            CannonTag tag = part != null && part.Part != null ? TagCodec.Parse(part.Part.Name).Cannon : null;
+            if (data != null && Aero.Applies(tag))
+            {
+                shell.AirDrag = true;
+                shell.Aero = ShellAero.FromCannon(data, tag);
+                shell.Drag = 0f;
+            }
+            return shell;
         }
 
         // ---- Where to point --------------------------------------------------------------------------------------------------
@@ -198,6 +208,7 @@ namespace ArmorFragments
             if (shell.Speed < 1f) return result;
             Vector3 gravity = drop ? Physics.gravity : Vector3.zero;
             float drag = drop ? shell.Drag : 0f;
+            if (!drop) shell.AirDrag = false;
             Vector3 targetMotion = lead ? targetVelocity : Vector3.zero;
             Vector3 carrier = lead ? shell.Carrier : Vector3.zero;
 
@@ -263,7 +274,8 @@ namespace ArmorFragments
             {
                 Vector3 previous = velocity;
                 velocity += gravity * step;
-                velocity *= keep;
+                if (shell.AirDrag) velocity = shell.Aero.Slow(velocity, step, Aero.AltitudeOf(position));
+                else velocity *= keep;
                 Vector3 next = position + (previous + velocity) * (0.5f * step);
                 float now = Vector3.Dot(next - shell.Muzzle, along);
                 if (now >= range)
