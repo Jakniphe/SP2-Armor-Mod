@@ -77,6 +77,8 @@ namespace ArmorFragments
         public List<int> Racks = new List<int>();
 
         // The shell's build (see ShellDesign):
+        public int? ShellType;             // t: 0 or none = a steel shell (AP to HE), 1 = HEAT (a shaped charge)
+        public int? Era;                   // y: the technology it was made with (ShellEra; none = an older tag, its quality from u=)
         public float? LengthCalibers;      // l: the shell's length in calibers (none = ShellDesign.DefaultLength)
         public bool ApCap;                 // c=1: a cap of softer steel over the hard nose
         public bool Windshield;            // w=1: a thin hollow ballistic cap over the nose (or over the AP cap)
@@ -86,6 +88,7 @@ namespace ArmorFragments
         public float? FuseDelayMs;         // d: a base fuze with this delay, milliseconds (none = an instant nose fuze)
         public float? FuseSensitivityMm;   // s: armor (mm along the shell's path) it takes to start the delay fuze (none = the default)
         // (How finely the casing breaks up follows from the shell's steel, n= and u=; an older q= is not read.)
+
 
         // Older names: z = a fuse as meters after the impact (read as a delay fuze with the default delay).
         public float? Fuse;
@@ -250,6 +253,8 @@ namespace ArmorFragments
                     {
                         ShellBhn = Mathf.Clamp(Get(values, "n", ArmorMaterial.ReferenceShellBhn), ArmorMaterial.MinShellBhn, ArmorMaterial.MaxShellBhn),
                         ShellQuality = Mathf.Clamp(Get(values, "u", ArmorMaterial.DefaultShellQuality), 0f, 100f),
+                        ShellType = OptionalInt(values, "t"),
+                        Era = OptionalInt(values, "y"),
                         LengthCalibers = Optional(values, "l"),
                         ApCap = Get(values, "c", 0f) > 0.5f,
                         Windshield = Get(values, "w", 0f) > 0.5f,
@@ -341,6 +346,8 @@ namespace ArmorFragments
                        FacePairs(tags.Armor.Faces) + "]");
             if (tags.Cannon != null)
                 Append(name, "[CAN n=" + Number(tags.Cannon.ShellBhn) + " u=" + Number(tags.Cannon.ShellQuality) +
+                       (tags.Cannon.ShellType.HasValue && tags.Cannon.ShellType.Value != 0 ? " t=" + tags.Cannon.ShellType.Value : "") +
+                       (tags.Cannon.Era.HasValue ? " y=" + tags.Cannon.Era.Value : "") +
                        (tags.Cannon.LengthCalibers.HasValue ? " l=" + Number(tags.Cannon.LengthCalibers.Value) : "") +
                        (tags.Cannon.ApCap ? " c=1" : "") +
                        (tags.Cannon.Windshield ? " w=1" : "") +
@@ -557,6 +564,13 @@ namespace ArmorFragments
         {
             float value;
             if (values.TryGetValue(key, out value)) return value;
+            return null;
+        }
+
+        private static int? OptionalInt(Dictionary<string, float> values, string key)
+        {
+            float value;
+            if (values.TryGetValue(key, out value)) return Mathf.RoundToInt(value);
             return null;
         }
 

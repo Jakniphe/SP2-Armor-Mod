@@ -56,7 +56,17 @@ namespace ArmorFragments
             get { return HasFuse && FuseArmed; }
         }
         public float FillerFraction;  // 0..1
+        public float FillerStrength;  // the filler against TNT (0 = TNT)
         public float Brittleness;     // 0..1: how easily the casing breaks into small fragments
+
+        // HEAT: a shaped charge. Its nose fuze sets it off on the first thing it touches, and its jet goes JetMm into steel (HeatJet).
+        public bool Heat;
+        public float JetMm;
+        public bool JetFormed;           // this is the jet (the charge has gone off), not the shell
+        public Vector3 JetOrigin;        // where it formed
+        public float ChargeCaliberMm;    // the charge's diameter (for the standoff)
+        public float NoseStandoffCD;     // how far ahead of the charge its nose touches, in charge diameters
+        public float BreakupCD;          // how far its jet flies before it breaks up, in charge diameters (the era's)
 
         public AmmoKind Kind
         {

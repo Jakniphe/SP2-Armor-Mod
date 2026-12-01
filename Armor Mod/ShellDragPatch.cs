@@ -26,6 +26,7 @@ namespace ArmorFragments
 
         public static void OnFired(CannonProjectileScript shell, CannonScript cannon)
         {
+            FrameWatch.Shot();
             Flying.Remove(shell);
             if (shell == null || cannon == null || cannon.PartScript == null || cannon.PartScript.Part == null) return;
 

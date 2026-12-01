@@ -27,6 +27,8 @@
     <Compile Include="../../Armor Mod/EnergyModel.cs" />
     <Compile Include="../../Armor Mod/ImpactRules.cs" />
     <Compile Include="../../Armor Mod/ShellDesign.cs" />
+    <Compile Include="../../Armor Mod/ShellEra.cs" />
+    <Compile Include="../../Armor Mod/HeatJet.cs" />
     <Compile Include="../../Armor Mod/ShellAero.cs" />
     <Compile Include="../../Armor Mod/Ammunition.cs" />
     <Compile Include="../../Armor Mod/PartTags.cs" />

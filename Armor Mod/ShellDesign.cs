@@ -36,7 +36,16 @@ namespace ArmorFragments
         public const float ApheMaxFiller = 5f;          // percent: up to here an explosive shell is named APHE...
         public const float SapheMaxFiller = 15f;        // ... up to here SAPHE, above it HE
 
+        // HEAT: a shaped charge behind a hollow nose. The cone's hollow leaves it lighter than a steel shell of its size (a 7.5 cm Gr.38 Hl/C
+        // weighs about 0.7 of the PzGr.39 it fits beside); its charge is a share of what is left. Its length is its nose's standoff (HeatJet).
+        public const float HeatHollowShare = 0.30f;
+        public const float HeatCharge = 15f;            // percent
+        public const float HeatBodyBhn = 250f;          // a thin mild-steel body
+
         public bool Modded;             // a mod cannon's shell (false: the game's own)
+        public bool Heat;               // a shaped charge (HEAT) instead of a steel shell
+        public ShellEra Era;            // the technology it was made with (ShellEras)
+        public float FillerStrength;    // its filler against TNT (the era's)
         public float CaliberMm;
         public bool Sphere;             // the game's Sphere projectile style: a ball
         public float LengthCalibers;    // a slug's length
@@ -68,6 +77,23 @@ namespace ArmorFragments
             get { return FillerPercent > 0f; }
         }
 
+        // HEAT: how deep its jet goes into steel at the standoff the era's rounds were built with, mm (the era's charge diameters x the
+        // caliber; 0 for a steel shell). JetAtFaceMm: on a plate its nose touches, at the standoff its length gives.
+        public float JetMm
+        {
+            get { return Heat ? ShellEras.HeatK(Era) * CaliberMm : 0f; }
+        }
+
+        public float NoseStandoffCD
+        {
+            get { return HeatJet.NoseStandoffCD(LengthCalibers); }
+        }
+
+        public float JetAtFaceMm
+        {
+            get { return JetMm * HeatJet.StandoffFactor(NoseStandoffCD, ShellEras.BreakupCD(Era)); }
+        }
+
         // How the hit model treats it: solid, bursting on contact, or bursting after a delay.
         public AmmoKind Behaviour
         {
@@ -96,6 +122,7 @@ namespace ArmorFragments
             {
                 if (!Modded) return Explosive ? "HE (game shell)" : "AP (game shell)";
                 if (Sphere) return Explosive ? "Explosive ball" : "Solid ball";
+                if (Heat) return "HEAT";
                 if (FillerPercent <= 0f)
                     return ApCap ? (Windshield ? "APCBC" : "APC") : (Windshield ? "APBC" : "AP");
                 if (FillerPercent <= ApheMaxFiller)
@@ -132,6 +159,8 @@ namespace ArmorFragments
                     ? tag.ShellBhn
                     : ArmorFragmentsPlugin.DefaultShellHardness.Value / 100f * ArmorMaterial.ReferenceShellBhn,
                 Quality = tag != null ? tag.ShellQuality : ArmorMaterial.DefaultShellQuality,
+                Era = ShellEras.Default,
+                FillerStrength = 1f,
             };
 
             if (tag == null)
@@ -146,7 +175,26 @@ namespace ArmorFragments
             }
 
             design.Modded = true;
+            // The era sets the quality; an older tag (no era) keeps the quality it was given.
+            design.Era = tag.Era.HasValue ? ShellEras.Clamp(tag.Era.Value) : ShellEras.Default;
+            if (tag.Era.HasValue) design.Quality = ShellEras.Quality(design.Era);
+            design.FillerStrength = ShellEras.FillerStrength(design.Era);
             design.LengthCalibers = Mathf.Clamp(tag.LengthCalibers ?? DefaultLength, MinLength, MaxLength);
+
+            if (tag.ShellType == 1 && !design.Sphere)
+            {
+                // HEAT: a shaped charge behind a hollow nose, set off by a nose fuze on the first thing it touches.
+                design.Heat = true;
+                design.HardnessBhn = HeatBodyBhn;
+                design.FillerPercent = HeatCharge;
+                design.Fuze = FuzeKind.Instant;
+                design.DelayMs = DefaultDelayMs;
+                design.SensitivityMm = DefaultSensitivityMm;
+                design.CasingBrittleness = 1f - ArmorMaterial.ShellToughness(design.HardnessBhn, design.Quality);
+                design.MassKg = MassOf(design) * (1f - HeatHollowShare);
+                return design;
+            }
+
             design.ApCap = tag.ApCap && !design.Sphere;
             design.Windshield = tag.Windshield && !design.Sphere;
 
@@ -196,7 +244,12 @@ namespace ArmorFragments
             shell.FuseArmed = false;
             shell.FuseLeft = 0f;
             shell.FillerFraction = Explosive ? Mathf.Clamp01(FillerPercent / 100f) : 0f;
+            shell.FillerStrength = FillerStrength;
             shell.Brittleness = Explosive ? CasingBrittleness : 0f;
+            shell.Heat = Heat;
+            shell.JetMm = JetMm;
+            shell.NoseStandoffCD = Heat ? NoseStandoffCD : 0f;
+            shell.BreakupCD = ShellEras.BreakupCD(Era);
             if (Modded) shell.Custom = Nose;
         }
 

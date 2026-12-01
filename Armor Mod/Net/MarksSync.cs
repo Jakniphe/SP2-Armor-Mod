@@ -165,6 +165,8 @@ namespace ArmorFragments
                     Axis = f.Length > 21 ? (int)Num(f[21]) : 0,
                     ApCap = f.Length > 22 && f[22] == "1",
                     Shattered = f.Length > 23 && f[23] == "1",
+                    HeatJet = f.Length > 24 && f[24] == "1",
+                    Depth = f.Length > 25 ? Num(f[25]) : 0f,
                 };
                 PlateDamageMaps.OnRemoteImpact(part, impact, Num(f[20]));
             }
@@ -201,6 +203,8 @@ namespace ArmorFragments
             s.Append(',').Append(i.Axis);   // after the rest, so a message from a version before the sides still reads (as the plate's own faces)
             s.Append(',').Append(i.ApCap ? "1" : "0");   // likewise: from an older version, no cap
             s.Append(',').Append(i.Shattered ? "1" : "0");   // likewise: from an older version, not shattered
+            s.Append(',').Append(i.HeatJet ? "1" : "0");     // likewise: from an older version, no jet splash
+            s.Append(",").Append(F(i.Depth));                // likewise: from an older version, no jet crater depth
             return s.ToString();
         }
 
