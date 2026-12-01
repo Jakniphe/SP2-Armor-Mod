@@ -293,7 +293,8 @@ namespace ArmorFragments
         public static void OnImpact(PartScript part, ArmorTag armor, DamageKind kind, Vector3 point, Vector3 normalFacing,
                                     Vector3 direction, float caliberMeters, float strength, float angle, float delay,
                                     float shellMass = 0f, float speed = 0f, float keptEnergy = 1f, bool visualOnly = false, float deflection = 0f,
-                                    ShellProfile profile = default(ShellProfile), bool apCap = false, bool shattered = false)
+                                    ShellProfile profile = default(ShellProfile), bool apCap = false, bool shattered = false, bool heatJet = false,
+                                    float craterDepth = 0f)
         {
             // A real shell has already arrived: its marks and effects come now, not when the (slowed) picture of its ray gets there. Only the
             // simulated shot, which is a replay, waits for its ray.
@@ -350,11 +351,14 @@ namespace ArmorFragments
                 Profile = shattered ? ShellProfile.Blunt : profile,
                 ApCap = apCap,
                 Shattered = shattered,
+                HeatJet = heatJet,
+                Depth = craterDepth,
             };
 
             if (Weakens && !visualOnly) Record(part, info, impact);   // a simulated shot only draws: it never changes the armor model
             if (Visuals) Show(part, new[] { impact }, delay);
             if (Visuals && shattered) ShatterPits(part, info, impact, delay);
+            if (Visuals && heatJet) JetSpatter(part, impact, delay);
             if (!visualOnly && ArmorFragmentsPlugin.DamageMapsShareMarks.Value) MarksSync.Send(part, impact, delay);   // the other players see it too
         }
 
@@ -372,6 +376,56 @@ namespace ArmorFragments
             if (Weakens) Record(part, info, impact);
             if (Visuals) Show(part, new[] { impact }, delay);
             if (Visuals && impact.Shattered) ShatterPits(part, info, impact, delay);
+            if (Visuals && impact.HeatJet) JetSpatter(part, impact, delay);
+        }
+
+        // Around a shaped charge's hole, streaks running out from it to about JetSpatterReach charge diameters, more near the hole:
+        //  - BodyShare of them from the shell's body: when the charge goes off, the body still trails back along the shell's path, low over
+        //    the plate on the side it came from (the acute side), and its casing and blast strike there. Bigger streaks.
+        //  - The rest from the jet: its tail and the liner's slug splash out of the crater the way the shell was going (the obtuse side),
+        //    smaller and longer.
+        // Head-on both go every way; the more oblique the hit, the narrower each one's fan and the longer the streaks. Drawn only (they don't
+        // thin the plate), from the impact's seed so every player sees the same.
+        private const int JetSpatterCount = 96;   // all of them, whatever fragment marks the plate already has this frame
+        private const float JetSpatterReach = 3.5f;   // charge diameters
+        private const float BodyShare = 0.67f;
+
+        private static void JetSpatter(PartScript part, PlateImpact impact, float delay)
+        {
+            PitBuffer buffer;
+            if (!Pits.TryGetValue(part, out buffer)) Pits[part] = buffer = new PitBuffer();
+            buffer.Delay = Mathf.Min(buffer.Delay, delay);
+
+            float charge = impact.Caliber / HeatJet.JetWidthShare;   // the charge's diameter
+            System.Random random = new System.Random(impact.Seed ^ 0x3E7);
+            Vector2 along = new Vector2(impact.DirU, impact.DirV);
+            float facing = along.sqrMagnitude > 1e-6f ? Mathf.Atan2(along.y, along.x) : 0f;
+            float lean = Mathf.Sin(Mathf.Clamp(impact.Angle, 0f, 80f) * Mathf.Deg2Rad);
+            int fromBody = Mathf.RoundToInt(JetSpatterCount * BodyShare);
+            for (int i = 0; i < JetSpatterCount; i++)
+            {
+                bool body = i < fromBody;
+                // Half each fan's width: the body's spreads wider (a cylinder throws its casing sideways all along it).
+                float spread = Mathf.Lerp(Mathf.PI, (body ? 0.55f : 0.35f) * Mathf.PI, lean);
+                float a = (body ? facing + Mathf.PI : facing) + ((float)random.NextDouble() * 2f - 1f) * spread;
+                float t = (float)random.NextDouble();
+                float r = charge * (0.4f + (JetSpatterReach - 0.4f) * Mathf.Pow(t, 1.5f));   // more near the hole, thinning out further away
+                Vector2 outward = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                buffer.Impacts.Add(new PlateImpact
+                {
+                    Kind = DamageKind.Ricochet,   // a short groove running outward
+                    Axis = impact.Axis,
+                    Front = impact.Front,
+                    U = impact.U + outward.x * r, V = impact.V + outward.y * r,
+                    DirU = outward.x, DirV = outward.y,
+                    Angle = (body ? 40f : 50f) + 30f * lean + 15f * (float)random.NextDouble(),   // longer streaks on a more oblique hit
+                    Caliber = charge * (body ? 0.12f + 0.14f * (float)random.NextDouble()     // the body's: about 1-2 cm wide for an 85 mm charge
+                                             : 0.08f + 0.10f * (float)random.NextDouble()),   // the jet's: a little smaller
+                    Strength = 0.15f + 0.3f * (float)random.NextDouble(),
+                    Thickness = impact.Thickness,
+                    Seed = unchecked(impact.Seed * 37 + i),
+                });
+            }
         }
 
         // The nose of a shell that shatters on the face breaks into pieces that fly out sideways along the plate and pit it around the hit:
@@ -710,6 +764,40 @@ namespace ArmorFragments
             return maps;
         }
 
+        // ---- Made at the start of a flight ---------------------------------------------------------
+        //
+        // A vehicle's atlases (each 16 MB, made in a frame of its own) used to be made at its first hit, a stutter right when it counts. A vehicle
+        // with armor plates now has them made as its flight starts: PreloadDelay seconds after it loads (its meshes are settled by then), and
+        // the rest one a frame (WarmUp). Never at the cost of another vehicle's: when the most vehicles allowed already have theirs, it waits
+        // for its first hit as before. Each plate is still set up for marks at its first hit (that changes how it is drawn, and is quick).
+        private const float PreloadDelay = 1f;
+        private static readonly Dictionary<AircraftScript, float> PreloadAt = new Dictionary<AircraftScript, float>();
+
+        public static void QueuePreload(AircraftScript aircraft)
+        {
+            if (aircraft == null || !Visuals || PreloadAt.ContainsKey(aircraft)) return;
+            PreloadAt[aircraft] = Time.time + PreloadDelay;
+        }
+
+        private static void RunPreloads()
+        {
+            if (PreloadAt.Count == 0) return;
+            AircraftScript due = null;
+            bool found = false;
+            foreach (KeyValuePair<AircraftScript, float> pair in PreloadAt)
+                if (pair.Key == null || Time.time >= pair.Value) { due = pair.Key; found = true; break; }   // (a vehicle gone since compares to null)
+            if (!found) return;
+            PreloadAt.Remove(due);
+            if (due == null || due.LoadContext != CraftLoadContext.Flight || Vehicles.ContainsKey(due) || Refused.Contains(due)) return;
+            if (Vehicles.Count >= Mathf.Max(ArmorFragmentsPlugin.DamageMapsMaxVehicles.Value, 2)) return;
+
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            VehicleMaps maps = VehicleFor(due);
+            if (maps == null) return;
+            maps.Touched = true;   // the rest of its atlases come one a frame from now
+            ArmorFragmentsPlugin.Log.LogInfo("[PERF] damage maps of '" + due.name + "' made as its flight started: " + PerfMonitor.Since(started).ToString("F1") + " ms");
+        }
+
         // ---- Every frame ------------------------------------------------------------------------
 
         public static void Tick()
@@ -719,6 +807,7 @@ namespace ArmorFragments
             while (DamageWorker.Infos.TryDequeue(out message)) ArmorFragmentsPlugin.Log.LogInfo(message);
             ShedLoad();
             PerfMonitor.Lap("DMAP messages");
+            RunPreloads();
 
             // The atlases a hit vehicle will need are made one a frame, not all in the frame of its first impact.
             foreach (VehicleMaps vehicle in Vehicles.Values)
@@ -1200,7 +1289,10 @@ namespace ArmorFragments
                     plates++;
                 }
                 if (plates > 0)
+                {
                     ArmorFragmentsPlugin.Log.LogInfo("[DMAP] " + plates + " armor plate(s) of a group kept out of the mesh merge");
+                    PlateDamageMaps.QueuePreload(aircraft);
+                }
             }
             catch (Exception e)
             {

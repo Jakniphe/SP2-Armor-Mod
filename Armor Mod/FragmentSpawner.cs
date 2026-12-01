@@ -134,6 +134,10 @@ namespace ArmorFragments
             }
             armorTag = PlateDamageMaps.Weakened(armor, armorTag, point);
 
+            if (shell.Heat)
+                return HeatImpact(armor, armorTag, cannonTag, shell, point, direction, normal, facingNormal, angle, applyDamage, simulated,
+                                  leadTime, plate, bounces, leaveOut, resolved, mask, tag);
+
             // A delay fuze is started by a plate at least as thick, along the shell's path, as its sensitivity (the plate as it is
             // there, dents included). A thinner plate leaves it as it was: the shell goes on as a solid one (and may pass through
             // without bursting).
@@ -394,6 +398,94 @@ namespace ArmorFragments
         // An explosive shell bursts on the surface it touches (HE, or an APHE whose fuse has run out or that the
         // armor has stopped): just outside it, so the fragments that fly inward have to get through it.
         //   speed of 'shell' is its speed at the touch (0 if the armor stopped it)
+        // A HEAT shell, or its jet, at a plate (HeatJet). The shell's nose fuze sets the charge off on the face: its body bursts there, outside,
+        // and the jet forms. The jet goes through if it has the depth for the plate (no ricochet, no shatter: a jet neither skids nor breaks),
+        // throws a narrow cone of spall behind it and goes on with what it has left; otherwise the plate stops it in a deep, narrow crater.
+        private static ImpactOutcome HeatImpact(PartScript armor, ArmorTag armorTag, CannonTag cannonTag, ShellInfo shell, Vector3 point,
+                                                Vector3 direction, Vector3 normal, Vector3 facingNormal, float angle, bool applyDamage,
+                                                bool simulated, float leadTime, int plate, int bounces, PartScript leaveOut,
+                                                PartScript resolved, int mask, string tag)
+        {
+            ShellInfo jet = shell;
+            bool splash = !shell.JetFormed;   // the plate the charge goes off on gets the jet's splash around the hole
+            if (!shell.JetFormed)
+            {
+                // A glancing nose may skid off before its fuze fires (HeatJet.FuzeChance): the shell bounces off as a dud.
+                float fuze = HeatJet.FuzeChance(angle);
+                if (fuze < 1f && Random.value >= fuze)
+                {
+                    Vector3 n = facingNormal;
+                    Vector3 reflected = Vector3.Reflect(direction, n).normalized;
+                    float energyOut = EnergyModel.RicochetEnergyOut(shell.Energy, angle);
+                    if (LeavesMarks(simulated, applyDamage))
+                        PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Ricochet, point, n, reflected, shell.CaliberMm * 0.001f,
+                                                 1f - energyOut / Mathf.Max(shell.Energy, 1f), angle, leadTime, 0f, 0f, 1f, simulated);
+                    LastImpact.Record(tag + "HEAT fuze did not fire: skidded off", angle, HeatJet.FuzeSureDegrees, 0, 1, 0f);
+                    ArmorFragmentsPlugin.Log.LogInfo(tag + "HEAT fuze did not fire at " + angle.ToString("F0") + " deg (chance it fires " +
+                                                     (fuze * 100f).ToString("F0") + "%): the shell skids off as a dud");
+                    ShellInfo dud = shell;
+                    dud.Heat = false;
+                    dud.Explosive = false;
+                    dud.FillerFraction = 0f;
+                    dud.Speed = Mathf.Sqrt(2f * energyOut / Mathf.Max(shell.Mass, 0.000001f));
+                    ShellFlight.Continue(point + n * SurfaceOffset, reflected, dud, cannonTag, null, leaveOut, leadTime, 0f,
+                                         RayKind.Ricochet, applyDamage, simulated, plate, true, bounces + 1, resolved);
+                    return ImpactOutcome.Ricochet;
+                }
+
+                BurstOnSurface(shell, point, direction, normal, angle, applyDamage, simulated, leadTime, "its nose fuze set off the shaped charge");
+                jet = HeatJet.Form(shell, point);
+            }
+
+            float standoffCD = HeatJet.StandoffAt(jet, point);
+            float standoff = HeatJet.StandoffFactor(standoffCD, jet.BreakupCD);
+            float depth = jet.JetMm * standoff;
+            float cost = HeatJet.PlateCostMm(armorTag, angle);
+            ArmorFragmentsPlugin.Log.LogInfo(tag + "HEAT jet at plate " + plate + ": " + depth.ToString("F0") + " mm of jet" +
+                " (" + (standoff * 100f).ToString("F0") + "% at " + standoffCD.ToString("F1") + " charge widths from the charge)" +
+                " against " + cost.ToString("F0") + " mm of plate (" + armorTag.Thickness.ToString("F0") + " mm at " + angle.ToString("F0") + " deg)");
+            float jetWidth = jet.CaliberMm * 0.001f;
+            LastImpact.ShellEnergy = jet.Energy;
+
+            if (depth <= cost)
+            {
+                LastImpact.Absorbed = jet.Energy;
+                LastImpact.Record(tag + "HEAT jet stopped (" + depth.ToString("F0") + " of " + cost.ToString("F0") + " mm)", angle, 90f, 0, 0, 0f);
+                if (LeavesMarks(simulated, applyDamage))
+                    PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Blocked, point, facingNormal, direction, jetWidth,
+                                             Mathf.Clamp01(depth / Mathf.Max(cost, 1f)), angle, leadTime, 0f, 0f, 1f, simulated, heatJet: splash,
+                                             craterDepth: depth * Mathf.Cos(angle * Mathf.Deg2Rad) * 0.001f);
+                return ImpactOutcome.Blocked;
+            }
+
+            // Through: what it used of its depth here, and what it carries on.
+            float left = (depth - cost) / depth;
+            float leftover = jet.Energy * left;
+            LastImpact.Absorbed = jet.Energy - leftover;
+            LastImpact.Residual = leftover;
+
+            CloudSummary cloud;
+            FragmentSpec[] fragments = FragmentCloud.Generate(armorTag, jet, direction, normal, angle, leftover, jet.Energy - leftover, cost,
+                                                              ArmorFragmentsPlugin.SimpleFragments.Value, out cloud);
+            LastImpact.SetCloud(cloud);
+            int partsHit, ricochets;
+            float totalDamage;
+            Launch(fragments, point, leaveOut, null, applyDamage, mask, leadTime, RayKind.None, out partsHit, out ricochets, out totalDamage, resolved);
+            LastImpact.Record(tag + "HEAT jet through (" + depth.ToString("F0") + " of " + cost.ToString("F0") + " mm), " + fragments.Length + " rays",
+                              angle, 90f, partsHit, ricochets, totalDamage);
+            ArmorFragmentsPlugin.Log.LogInfo(tag + "HEAT jet through: " + (left * 100f).ToString("F0") + "% of its depth left; behind the plate " +
+                                             fragments.Length + " rays, " + partsHit + " parts hit, damage " + totalDamage.ToString("F1"));
+            if (LeavesMarks(simulated, applyDamage))
+                PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Penetrated, point, facingNormal, direction, jetWidth,
+                                         Mathf.Clamp01(cost / depth), angle, leadTime, 0f, 0f, 1f, simulated, heatJet: splash);
+
+            jet.JetMm = Mathf.Max(jet.JetMm - cost / Mathf.Max(standoff, 0.01f), 0f);
+            jet.Speed = HeatJet.JetSpeed * Mathf.Sqrt(left);
+            ShellFlight.Continue(point + direction * SurfaceOffset, direction, jet, cannonTag, null, leaveOut, leadTime, 0f,
+                                 RayKind.None, applyDamage, simulated, plate + 1, true, bounces, resolved);
+            return ImpactOutcome.Penetrated;
+        }
+
         public static void BurstOnSurface(ShellInfo shell, Vector3 point, Vector3 direction, Vector3 normal,
                                           float angle, bool applyDamage, bool simulated, float leadTime, string why)
         {

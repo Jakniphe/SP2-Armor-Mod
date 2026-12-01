@@ -26,6 +26,7 @@ namespace ArmorFragments
                                    out bool __state)
         {
             __state = false;
+            FrameWatch.Hit();
             if (collision.contactCount == 0)
             {
                 ArmorFragmentsPlugin.Log.LogInfo("[SHOT] shell " + __instance.GetInstanceID() + " touched '" +
@@ -155,7 +156,16 @@ namespace ArmorFragments
 
                 if (armor == null)
                 {
-                    if (shell.Kind == AmmoKind.HE)
+                    if (shell.Heat && !shell.JetFormed)
+                    {
+                        // A HEAT shell's nose fuze sets the charge off on whatever it touches: the body bursts there and the jet goes on
+                        // along the shell's line, through the part and whatever is behind it.
+                        if (ArmorFragmentsPlugin.ApplyDamage.Value)
+                            PartDecals.Burst(part, point, direction, normal, shell.CaliberMm, Mathf.Clamp01(shell.FillerFraction * 6f));
+                        BurstOnPart(shell, speed, point, direction, normal, angle, "its nose fuze set off the shaped charge on a part");
+                        ContinueAsBallisticRay(part, cannon, HeatJet.Form(shell, point), point, direction);
+                    }
+                    else if (shell.Kind == AmmoKind.HE)
                     {
                         // An explosive shell without a fuse bursts on the first thing it touches.
                         if (ArmorFragmentsPlugin.ApplyDamage.Value)

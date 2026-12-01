@@ -44,7 +44,9 @@ namespace ArmorFragments
 
             // Speed the explosion gives the casing (Gurney, for a cylinder).
             float ratio = filler / casing;
-            float outward = ArmorFragmentsPlugin.GurneySpeed.Value * Mathf.Sqrt(ratio / (1f + 0.5f * ratio));
+            // A stronger filler (the era's, against TNT) has more energy per kilogram: sqrt of that times the speed.
+            float strength = shell.FillerStrength > 0f ? shell.FillerStrength : 1f;
+            float outward = ArmorFragmentsPlugin.GurneySpeed.Value * Mathf.Sqrt(strength) * Mathf.Sqrt(ratio / (1f + 0.5f * ratio));
             float shellSpeed = Mathf.Max(shell.Speed, 0f);
 
             // How many fragments there are, and how many rays show them.

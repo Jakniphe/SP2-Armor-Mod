@@ -235,6 +235,7 @@ namespace ArmorFragments
 
         private void Update()
         {
+            FrameWatch.Tick();
             if (attachMenuAt > 0f && UnityEngine.Time.unscaledTime >= attachMenuAt)
             {
                 attachMenuAt = -1f;

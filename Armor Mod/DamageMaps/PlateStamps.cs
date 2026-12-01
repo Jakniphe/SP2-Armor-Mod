@@ -24,7 +24,7 @@ namespace ArmorFragments
         public float U, V;         // where
         public float DirU, DirV;   // the shell's direction along the plate (for a ricochet: the way it bounced off)
         public float Angle;        // degrees from the normal (0 = head-on)
-        public float Depth;        // meters: only for Flex (how deep the dish is)
+        public float Depth;        // meters: for Flex, how deep the dish is; for a stopped HEAT jet, how deep its crater is (straight into the plate)
         public float Caliber;      // meters (a fragment: its diameter)
         public float Strength;     // 0..1: how hard the hit was compared with what the plate could take
         public float Thickness;    // meters
@@ -40,6 +40,7 @@ namespace ArmorFragments
         public ShellProfile Profile;   // the shape of the shell's nose (how the metal is pushed aside; whether it tears into petals or shears out a plug)
         public bool ApCap;             // the shell has an AP cap (the slope effect: EnergyModel.SlopeMultiplier)
         public bool Shattered;         // the shell broke up on the face: its pieces strike as a blunt mass, with a ragged rim and pits around
+        public bool HeatJet;           // a shaped charge's jet: a small clean hole with a fan of splash streaks around it (Caliber = the jet's width)
     }
 
     // The atlases a vehicle's plates are drawn into (one rectangle at a time).
@@ -195,6 +196,16 @@ namespace ArmorFragments
 
             switch (impact.Kind)
             {
+                case DamageKind.Blocked when impact.Depth > 0f:
+                {
+                    // A stopped jet: a narrow crater as deep as it went (straight into the plate), and the back bulges if it nearly got through.
+                    float radius = Mathf.Max(caliber * 0.6f, minPixel);
+                    Bowl(cpu, cpu.Get(entry), impact.U, impact.V, radius, impact.Depth, elong, dir, 0.25f);
+                    float reached = impact.Depth / Mathf.Max(impact.Thickness, 0.001f);
+                    if (reached > 0.6f)
+                        Bulge(cpu, cpu.Get(exit), impact.U, impact.V, caliber * 2f, caliber * 0.15f * Mathf.Clamp01((reached - 0.6f) / 0.4f), impact.Seed + 2);
+                    break;
+                }
                 case DamageKind.Blocked:
                 {
                     float radius = Mathf.Max(caliber * 0.5f * (0.85f + 0.5f * strength), minPixel);
