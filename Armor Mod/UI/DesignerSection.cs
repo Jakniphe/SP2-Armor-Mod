@@ -510,7 +510,7 @@ namespace ArmorFragments.UI
                 else
                 {
                     shellBuilt = true;
-                    ShellPanel.AdoptGameControls(shell);   // (the window's own title says "Shell": no header that folds it away)
+                    ShellPanel.AdoptGameControls(shell, VelocityRow);   // (the window's own title says "Shell": no header that folds it away)
                 }
 
                 if (tags.Cannon != null)
@@ -522,6 +522,19 @@ namespace ArmorFragments.UI
                 Live(shell, new[] { "Shell energy", "Shell mass", "Muzzle velocity",
                                     "Plate beaten, 0 deg", "Plate beaten, 30 deg", "Plate beaten, 60 deg" },
                      () => PenetrationSignature(gunPart), () => PenetrationTexts(gunPart));
+
+                // The performance graph and table (ShellReadoutView), last in the shell's panel: its header folds them away.
+                if (tags.Cannon != null)
+                {
+                    try
+                    {
+                        ShellReadoutView.Build(shell, gunPart, () => PenetrationSignature(gunPart));
+                    }
+                    catch (Exception e)
+                    {
+                        ArmorFragmentsPlugin.Log.LogWarning("Shell performance read-out not built: " + e.Message);
+                    }
+                }
 
                 // The ammo racks, in the game's Cannon section under Minimum Firing Delay (or here, under a header, if that section
                 // can't be found).
@@ -704,7 +717,30 @@ namespace ArmorFragments.UI
         //  - Steel: one shell from solid shot to high explosive. Its length and caps (a slug's), its hardness, its filler and, for an
         //    explosive shell, its fuze and casing. The name it reads out follows from these.
         //  - HEAT: a shaped charge with a nose fuze. Its length, a standoff nose, and its charge.
-        private static readonly string[] ShellTypes = { "AP / HE", "HEAT" };
+        //  - APCR / HVAP: a hard core in a light full-caliber body. Its length, the core's width and material.
+        private static readonly string[] ShellTypes = { "AP / HE", "HEAT", "APCR / HVAP" };
+
+        // Under the game's Projectile Velocity slider (which stops at 1,250 m/s): a box to type any muzzle velocity.
+        private static void VelocityRow(PanelBuilder builder)
+        {
+            CannonData data = SelectedCannon();
+            if (data == null) return;
+            builder.TextInput("Exact velocity (m/s)", "Any muzzle velocity, past the slider's 1,250 m/s too. Moving the slider again sets it back to " +
+                              "the slider's range. The faster the shell, the farther it flies in one physics step, so very fast shells can miss thin parts close to the gun.",
+                data.ProjectileVelocity.ToString("0.#", CultureInfo.InvariantCulture), 10, typed =>
+                {
+                    float value;
+                    if (!float.TryParse(typed.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out value) ||
+                        value <= 0f || float.IsInfinity(value))
+                    {
+                        Assets.Scripts.Design.Designer.Instance.ShowMessage("Type a muzzle velocity in m/s, for example 1600.", 7f);
+                        rebuildPending = true;
+                        return;
+                    }
+                    ShellPanel.SetGameVelocity(value);
+                    rebuildPending = true;
+                }, "1600");
+        }
 
         private static void ShellRows(PanelBuilder builder, PartTags tags)
         {
@@ -715,8 +751,10 @@ namespace ArmorFragments.UI
 
             if (!design.Sphere)
                 builder.Choice("Type", "What kind of shell it is. AP / HE: a steel shell, from solid shot to high explosive. HEAT: a shaped charge whose jet " +
-                               "goes the same depth at any range or speed. Each type keeps its own settings.",
-                               ShellTypes, design.Heat ? 1 : 0, i => Switch(tags, () => tags.Cannon.ShellType = i == 0 ? (int?)null : i));
+                               "goes the same depth at any range or speed. APCR / HVAP: a hard core in a light body, very fast and deep up close, but it " +
+                               "loses its speed quickly with range. Each type keeps its own settings.",
+                               ShellTypes, design.Heat ? 1 : design.SubCaliber ? ShellDesign.ApcrType : 0,
+                               i => Switch(tags, () => tags.Cannon.ShellType = i == 0 ? (int?)null : i));
             builder.Choice("Era", "The technology it was made with: the quality of the shell and its steel, the strength of its explosive, and how deep a shaped charge " +
                            "goes. " + ShellEras.Name(design.Era) + ": " + ShellEras.YearsOf(design.Era) + ".",
                            ShellEras.AllNames(), (int)design.Era, i => Switch(tags, () => tags.Cannon.Era = i));
@@ -730,6 +768,11 @@ namespace ArmorFragments.UI
             if (design.Heat)
             {
                 HeatRows(builder, tags, design);
+                return;
+            }
+            if (design.SubCaliber)
+            {
+                SubCaliberRows(builder, tags, design);
                 return;
             }
 
@@ -790,6 +833,30 @@ namespace ArmorFragments.UI
             builder.Text("Standoff", design.NoseStandoffCD.ToString("0.0", CultureInfo.InvariantCulture) + " charge widths");
             builder.Text("Fuze", "Instant (nose)");
             CasingRow(builder, design);
+        }
+
+        // An APCR / HVAP shell's own rows: the round's length (its light body), the core's width and its material. The penetration rows read
+        // out what the core gets through.
+        private static void SubCaliberRows(PanelBuilder builder, PartTags tags, ShellDesign design)
+        {
+            Slider(builder, tags, "Length", "The round's length in calibers. The core runs 42% of it: a longer round has a longer, heavier core that gets " +
+                                            "through more, and the round weighs more.",
+                ShellDesign.MinLength, ShellDesign.MaxLength, 0.1f, design.LengthCalibers, " cal", v => tags.Cannon.LengthCalibers = v, true);
+            Slider(builder, tags, "Core width", "The core's diameter as a share of the caliber. A wider core is heavier and gets through more, but the round " +
+                                                "weighs more. WWII cores were about 40% (German) to 45 to 50% (US HVAP).",
+                ShellDesign.MinCorePercent, ShellDesign.MaxCorePercent, 1f, design.CorePercent, " %", v => tags.Cannon.CorePercent = v, true);
+            builder.Choice("Core", "What the core is made of. T carbide (tungsten carbide): very hard but brittle, it can break up on hard or sloped plates at " +
+                                   "high speed. Tungsten alloy (tungsten heavy alloy): dense and tough, it flattens instead of breaking. Uranium (DU, depleted uranium): " +
+                                   "densest, tough, and its debris burns. " +
+                                   "Steel: cheap, as an AP shell's nose.",
+                CoreMaterials.AllNames(), (int)design.Core, i => Switch(tags, () => tags.Cannon.CoreMaterial = i));
+            builder.Text("Core size", design.CoreCaliberMm.ToString("0", CultureInfo.InvariantCulture) + " mm, " +
+                                      design.CoreMassKg.ToString("0.00", CultureInfo.InvariantCulture) + " kg");
+            builder.Toggle("Windshield",
+                "Off: APCR, the German style (a ballistic cap on the core, a light body). On: HVAP, the US style (a light alloy windshield over a " +
+                "full-caliber body). Both fly streamlined; the windshield adds a little weight.",
+                tags.Cannon.Windshield, on => Switch(tags, () => tags.Cannon.Windshield = on));
+            builder.Text("Body", "light alloy, strips off on armor");
         }
 
         // ---- Turret groups (mouse aim) ---------------------------------------------------------------------------
@@ -1646,7 +1713,7 @@ namespace ArmorFragments.UI
 
         // Ammo from, Rounds, Round (W x L), Shell
         // Shell energy, Shell mass, Muzzle velocity, Penetration at 0, 30 and 60 deg.
-        // The thickest rolled armor plate it gets through (de Marre, EnergyModel.PenetrationLimitMm), square to the plate, at the muzzle
+        // The thickest rolled armor plate it gets through (EnergyModel.PenetrationLimitMm), square to the plate, at the muzzle
         // (the shell slows down with distance); slanted, by the slope effect (EnergyModel.SlopeMultiplier). Ricochets and shatter are not counted.
         private static string[] PenetrationTexts(PartScript cannonPart)
         {

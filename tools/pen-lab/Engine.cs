@@ -22,6 +22,9 @@ namespace PenLab
         public float SensitivityMm = ShellDesign.DefaultSensitivityMm;
         public float ShellBhn = ArmorMaterial.ReferenceShellBhn;
         public float ShellQuality = ArmorMaterial.DefaultShellQuality;
+        public int ShellType;                                   // 0 AP / HE, 2 APCR / HVAP
+        public float CorePct = ShellDesign.DefaultCorePercent;
+        public int CoreMaterial;
 
         // Plate
         public float ThicknessMm = 80f;
@@ -53,7 +56,7 @@ namespace PenLab
         public List<float[]> ByRange = new List<float[]>();     // range, speed, most mm at 0 deg, most mm at this angle
         public List<float[]> BySpeed = new List<float[]>();     // speed, shatter chance at this plate and angle
         public float[] MapAngles, MapThickness;
-        public int[][] MapOutcome;                              // 0 through, 1 blocked, 2 ricochet, 3 bursts on the face
+        public int[][] MapOutcome;                              // 0 through, 1 blocked, 2 ricochet, 3 bursts on the face, 4 glances off
         public float[][] MapShatter;
 
         public Dictionary<string, string> Settings;
@@ -86,6 +89,9 @@ namespace PenLab
                 FillerPercent = q.FillerPct,
                 FuseDelayMs = q.DelayFuze ? q.DelayMs : (float?)null,
                 FuseSensitivityMm = q.SensitivityMm,
+                ShellType = q.ShellType == ShellDesign.ApcrType ? q.ShellType : (int?)null,
+                CorePercent = q.CorePct,
+                CoreMaterial = q.CoreMaterial,
             };
             data.AmmoType = q.FillerPct > 0f ? CannonData.ProjectileType.Explosive : CannonData.ProjectileType.Basic;
 
@@ -127,15 +133,17 @@ namespace PenLab
             r.BurstBeyondM = steady.FuseArmed ? steady.FuseLeft : 0f;
             r.MostMm = design.Behaviour == AmmoKind.HE ? 0f : MostThickness(q, shell, angle);
             r.Verdict = d.BurstOnFace ? "Bursts on the face"
+                      : d.Glanced ? "Glances off"
                       : d.Ricochet ? "Ricochets"
                       : d.Blocked ? "Blocked"
+                      : d.Plugged ? "Gets through (full-caliber plug)"
                       : "Gets through";
 
             // The same shot fired many times, with the random parts (the ricochet angle's shift, the shatter roll).
             UnityEngine.Random.Seed(q.Seed);
             int shots = Mathf.Clamp(q.Shots, 1, 5000);
             string[] keys = { "Through", "Through, bursts inside", "Through, fuze not started", "Blocked", "Blocked, bursts on the face of the stop",
-                              "Shattered, pieces through", "Shattered, blocked", "Ricochet", "Bursts on the face" };
+                              "Shattered, pieces through", "Shattered, blocked", "Ricochet", "Glances off", "Bursts on the face" };
             foreach (string key in keys) r.Tally[key] = 0;
             for (int i = 0; i < shots; i++)
             {
@@ -143,6 +151,7 @@ namespace PenLab
                 ImpactDecision one = ImpactRules.Decide(plate, ref s, angle, 0, true);
                 string key;
                 if (one.BurstOnFace) key = "Bursts on the face";
+                else if (one.Glanced) key = "Glances off";
                 else if (one.Ricochet) key = "Ricochet";
                 else if (one.Shattered) key = one.Blocked ? "Shattered, blocked" : "Shattered, pieces through";
                 else if (one.Blocked) key = s.FuseRunning ? "Blocked, bursts on the face of the stop" : "Blocked";
@@ -187,7 +196,7 @@ namespace PenLab
                 {
                     ShellInfo s = shell;
                     ImpactDecision cell = ImpactRules.Decide(cellPlate, ref s, r.MapAngles[c], 0, false);
-                    r.MapOutcome[t][c] = cell.BurstOnFace ? 3 : cell.Ricochet ? 2 : cell.Blocked ? 1 : 0;
+                    r.MapOutcome[t][c] = cell.BurstOnFace ? 3 : cell.Glanced ? 4 : cell.Ricochet ? 2 : cell.Blocked ? 1 : 0;
                     r.MapShatter[t][c] = cell.ShatterChance;
                 }
             }

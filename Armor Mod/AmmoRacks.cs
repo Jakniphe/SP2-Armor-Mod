@@ -713,6 +713,7 @@ namespace ArmorFragments
         private sealed class Pieces
         {
             public float Through;     // damage of the pieces whose path crossed rounds
+            public float Burning;     // of that, the damage of burning pieces (a uranium core's: FragmentSpawner.IncendiaryCookOffFactor)
             public int Shells;        // how many of them were the shell itself (a direct hit), not fragments
             public float ShellKJ;     // what those shells carried into the rack
         }
@@ -725,7 +726,7 @@ namespace ArmorFragments
         // there. shellRadius (m): the shell is checked as a tube of its caliber, so it can't thread between packed
         // rounds the way a thin line can.
         public static void NotePiece(PartScript part, float damage, Vector3 point, Vector3 direction, bool shell,
-                                     float shellEnergyJ, float shellRadius)
+                                     float shellEnergyJ, float shellRadius, bool burning = false)
         {
             Rack rack;
             if (damage <= 0f || part == null || !RackOf.TryGetValue(part, out rack) || rack.Grid == null) return;
@@ -746,6 +747,7 @@ namespace ArmorFragments
                 return;
             }
             pieces.Through += damage;
+            if (burning) pieces.Burning += damage;
             if (!shell) return;
             pieces.Shells++;
             pieces.ShellKJ += Mathf.Max(shellEnergyJ, 0f) / 1000f;
@@ -803,6 +805,8 @@ namespace ArmorFragments
                 rise = pieces.Through / Mathf.Max(part.MaxHealth, 1f);
                 // Fragments by what they left in the rounds, shells by what they carried into them.
                 kiloJoules = pieces.Through / perKiloJoule + pieces.ShellKJ;
+                // Burning pieces (uranium) set propellant off more readily than their energy alone would.
+                kiloJoules += (FragmentSpawner.IncendiaryCookOffFactor - 1f) * pieces.Burning / perKiloJoule;
                 shells = pieces.Shells;
             }
             else
@@ -817,7 +821,7 @@ namespace ArmorFragments
                 }
                 kiloJoules = rise * Mathf.Max(part.MaxHealth, 1f) / perKiloJoule;
             }
-            levels += ", " + Fmt(kiloJoules, "F0") + " kJ into its rounds" +
+            levels += ", " + Fmt(kiloJoules, "F0") + " kJ into its rounds" + (perPiece && pieces.Burning > 0f ? " (burning uranium counts " + Fmt(FragmentSpawner.IncendiaryCookOffFactor, "F0") + "x)" : "") +
                       (shells > 0 ? " (shell through them, a direct hit carrying " + Fmt(pieces.ShellKJ, "F0") + " kJ)" : "");
 
             if (destroyedNow)

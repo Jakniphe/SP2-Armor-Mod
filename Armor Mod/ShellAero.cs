@@ -96,8 +96,8 @@ namespace ArmorFragments
                 MassKg = design.MassKg,
                 Nose = design.Nose,
                 Sphere = design.Sphere,
-                Windshield = design.Modded && design.Windshield,
-                ExtraForm = 1f,
+                Windshield = design.Modded && design.Streamlined,
+                ExtraForm = design.SubCaliber ? (design.Windshield ? ShellDesign.HvapForm : ShellDesign.ApcrForm) : 1f,
             };
         }
 

@@ -68,6 +68,97 @@ namespace ArmorFragments
         public float NoseStandoffCD;     // how far ahead of the charge its nose touches, in charge diameters
         public float BreakupCD;          // how far its jet flies before it breaks up, in charge diameters (the era's)
 
+        // A sub-caliber shell (APCR / HVAP): a core in a light full-caliber body. The whole round (Mass, CaliberMm) flies; at a plate the core
+        // alone goes in (MeetPlate). The plate's share of the energy depends on the core's limit, not on the mass, so a body still on goes
+        // along without adding to what gets through.
+        public bool Core;
+        public float CoreCaliberMm;
+        public float CoreMass;           // kg
+        public CoreMaterial CoreMat;     // its material: rigid (de Marre, CoreMaterials.KFactor) or eroding (its length, Lanz-Odermatt)
+        public float CoreDensity;        // kg/m3, for the shatter law
+        public float CoreToughness;      // 0..1, or below 0 for shell steel of its hardness
+        public bool CoreShatters;        // carbide and steel break up; tungsten alloy and uranium only deform
+        public bool CoreIncendiary;      // uranium: its debris burns
+        public float BodyCaliberMm;      // the body's caliber, once a plate has been met (0 before)
+        public float BodyMassKg;         // the body's mass when it met its first plate
+
+        // The body's caliber and mass before it meets a plate (MeetPlate fills them in at the first one).
+        public float FullCaliberMm
+        {
+            get { return BodyCaliberMm > 0f ? BodyCaliberMm : CaliberMm; }
+        }
+
+        // How much of the body is still on (1 before the first plate, 0 once it is all stripped).
+        public float BodyLeftShare
+        {
+            get
+            {
+                if (!Core) return 0f;
+                float left = Mathf.Max(Mass - CoreMass, 0f);
+                return BodyMassKg > 0f ? Mathf.Clamp01(left / BodyMassKg) : (left > 0f ? 1f : 0f);
+            }
+        }
+
+        // A plate as thick (along the path) as this share of the body's caliber strips the whole body; a thinner one part of it.
+        public const float BodyStripCalibers = 0.25f;
+
+        // Yaw: how far (degrees) the penetrator's axis is turned from its path, by the plates it has gone through (AddPlateYaw). A penetrator
+        // PenLengthMm long goes into a crater about twice its width; while its tail stays inside the crater the yaw costs nothing. Past the
+        // critical yaw, sin(critical) = width / (2 x length), its side sweeps the crater wall and it strikes as something wider: its width
+        // + length x (sin(yaw) - sin(critical)). A short shell (3.5 calibers) can take about 8 degrees, a long rod (L/D 20) under 1.5.
+        public float YawDeg;
+        public float PenLengthMm;
+
+        // What goes into a plate: the core, if it has one, as wide as its yaw makes it.
+        public float PenCaliberMm
+        {
+            get
+            {
+                float width = Core && CoreCaliberMm > 0f ? CoreCaliberMm : CaliberMm;
+                if (YawDeg <= 0f || PenLengthMm <= width) return width;
+                float critical = width / (2f * PenLengthMm);
+                float sin = Mathf.Sin(Mathf.Min(YawDeg, 90f) * Mathf.Deg2Rad);
+                return sin > critical ? width + PenLengthMm * (sin - critical) : width;
+            }
+        }
+
+        // A plate 'thicknessMm' thick hit at 'angleDegrees' that the penetrator has gone through turns its axis: the plate pushes the nose
+        // sideways as it goes in, more the more slanted (none square to it or grazing), and a heavier, longer penetrator turns less:
+        //     yaw (radians) = plate density x thickness / (penetrator density x its length) x sin(2 x angle).
+        // Turns from different plates add up as random pushes (the square root of the sum of squares). A 20 mm plate at 60 degrees turns
+        // a 75 mm AP shell about 4 degrees and a 30 mm carbide core about 6.
+        public void AddPlateYaw(float thicknessMm, float angleDegrees)
+        {
+            if (PenLengthMm <= 0f) return;
+            float density = Core && CoreDensity > 0f ? CoreDensity : 7850f;
+            float turn = 7850f * Mathf.Max(thicknessMm, 0f) / (density * PenLengthMm) *
+                         Mathf.Abs(Mathf.Sin(2f * Mathf.Clamp(angleDegrees, 0f, 90f) * Mathf.Deg2Rad)) * Mathf.Rad2Deg;
+            YawDeg = Mathf.Sqrt(YawDeg * YawDeg + turn * turn);
+        }
+
+        public float PenMass
+        {
+            get { return Core && CoreMass > 0f ? Mathf.Min(CoreMass, Mass) : Mass; }
+        }
+
+        // The shell meets a plate 'losMm' thick along its path: a sub-caliber body crumples against it, the plate strips as much of it as it is
+        // thick (all of it at BodyStripCalibers of the body's caliber), and from here on the shell strikes with its core's diameter.
+        public void MeetPlate(float losMm)
+        {
+            if (!Core) return;
+            if (BodyCaliberMm <= 0f)
+            {
+                BodyCaliberMm = CaliberMm;
+                BodyMassKg = Mathf.Max(Mass - CoreMass, 0f);
+            }
+            float body = Mass - CoreMass;
+            if (body > 0f)
+                Mass -= body * Mathf.Clamp01(losMm / Mathf.Max(BodyStripCalibers * BodyCaliberMm, 0.1f));
+            CaliberMm = CoreCaliberMm;
+            ApCap = false;
+            BluntNose = false;
+        }
+
         public AmmoKind Kind
         {
             get { return !Explosive ? AmmoKind.AP : (HasFuse ? AmmoKind.APHE : AmmoKind.HE); }
@@ -163,10 +254,11 @@ namespace ArmorFragments
             return thicknessMm * SlopeMultiplier(angleDegrees, thicknessMm / Mathf.Max(caliberMm, 1f), apCap);
         }
 
-        public static float DeMarrePenetrationMm(float massKg, float speed, float caliberMm)
+        // kFactor: on DeMarreK for a penetrator that is not a steel shell (a rigid sub-caliber core: CoreMaterials.KFactor).
+        public static float DeMarrePenetrationMm(float massKg, float speed, float caliberMm, float kFactor = 1f)
         {
             float caliberDm = Mathf.Max(caliberMm, 1f) / 100f;
-            float x = Mathf.Max(speed, 0f) * Mathf.Sqrt(Mathf.Max(massKg, 0f)) / DeMarreK / Mathf.Pow(caliberDm, DeMarreCaliber);
+            float x = Mathf.Max(speed, 0f) * Mathf.Sqrt(Mathf.Max(massKg, 0f)) / (DeMarreK * Mathf.Max(kFactor, 0.01f)) / Mathf.Pow(caliberDm, DeMarreCaliber);
             return 100f * Mathf.Pow(Mathf.Max(x, 0f), 1f / DeMarreThickness);
         }
 
@@ -183,10 +275,19 @@ namespace ArmorFragments
         // solid shot of its whole mass (fitted with the constants above). Its gain is on slopes and hard faces (ricochet, shatter, slope).
         private const float CapPenetrationFactor = 0.96f;
 
-        // The most rolled armor this shell gets through, square to the plate (mm).
+        // The most rolled armor this shell gets through, square to the plate (mm). A sub-caliber shell: its core's. A rigid core (carbide,
+        // steel) by de Marre on its mass; an eroding one (tungsten alloy, uranium) by its length (CoreMaterials.ErodingPenetrationMm), less
+        // when yaw makes it strike wider than it is (the same work spread over a wider crater: its width over the width it strikes).
         public static float PenetrationLimitMm(ShellInfo shell)
         {
-            return DeMarrePenetrationMm(shell.Mass, shell.Speed, shell.CaliberMm) * FillerPenetrationFactor(shell.FillerFraction)
+            if (shell.Core && CoreMaterials.Eroding(shell.CoreMat))
+            {
+                float width = Mathf.Max(shell.CoreCaliberMm, 0.1f);
+                return CoreMaterials.ErodingPenetrationMm(shell.CoreMat, shell.PenLengthMm, width, shell.Speed)
+                       * width / Mathf.Max(shell.PenCaliberMm, width);
+            }
+            float k = shell.Core ? CoreMaterials.KFactor(shell.CoreMat) : 1f;
+            return DeMarrePenetrationMm(shell.PenMass, shell.Speed, shell.PenCaliberMm, k) * FillerPenetrationFactor(shell.FillerFraction)
                    * (shell.ApCap ? CapPenetrationFactor : 1f);
         }
 
@@ -227,20 +328,34 @@ namespace ArmorFragments
         // own thickness is left). Up to twice as wide, the slope multiplier's T/D term covers it.
         private const float OvermatchStart = 2f;
 
+        // How far a shell overmatches a plate: 0 up to OvermatchStart calibers per thickness, 1 from OvermatchLimit.
+        public static float OvermatchShare(float caliberMm, float thicknessMm)
+        {
+            float ratio = caliberMm / Mathf.Max(thicknessMm, 0.1f);
+            return Mathf.Clamp01((ratio - OvermatchStart) / (OvermatchLimit - OvermatchStart));
+        }
+
         public static float ArmorAbsorption(ArmorTag armor, ShellInfo shell, float angleDegrees,
                                             out float effectiveThicknessMm)
         {
-            float ratio = shell.CaliberMm / Mathf.Max(armor.Thickness, 0.1f);
-            float overmatch = Mathf.Clamp01((ratio - OvermatchStart) / (OvermatchLimit - OvermatchStart));
-            effectiveThicknessMm = SlopedThicknessMm(armor.Thickness, angleDegrees * (1f - overmatch), shell.CaliberMm, shell.ApCap);
+            float caliber = shell.PenCaliberMm;
+            float overmatch = OvermatchShare(caliber, armor.Thickness);
+            effectiveThicknessMm = SlopedThicknessMm(armor.Thickness, angleDegrees * (1f - overmatch), caliber, shell.ApCap);
             float steel = ArmorMaterial.ResistanceFactor(armor.HardnessBhn, armor.Quality,
-                                                         armor.Thickness / Mathf.Max(shell.CaliberMm, 1f));
+                                                         armor.Thickness / Mathf.Max(caliber, 1f));
             return AbsorbedEnergy(shell.Energy, effectiveThicknessMm * steel, PenetrationLimitMm(shell));
         }
 
-        // An AP cap grips a slope (the shell ricochets later and turns more toward the plate); so does a bare blunt nose, less.
+        // An AP cap grips a slope (the shell ricochets later and turns more toward the plate); a bare blunt nose bites a little; a bare
+        // pointed nose (and a sub-caliber core) skids off soonest. Uncapped shot glanced off thick plates from about 60 to 65 degrees in
+        // WWII trials, capped shot nearer 70.
         private const float CapRicochetDegrees = 6f;
-        private const float BluntRicochetDegrees = 3f;
+        private const float BluntRicochetDegrees = -1f;
+        private const float PointedRicochetDegrees = -5f;
+        // A plate thicker than the shell is wide gives its nose nothing to break through, so the slope turns it for longer: the ricochet
+        // angle falls by this much per caliber of thickness beyond one, down to ThickPlateMaxDegrees.
+        private const float ThickPlateDegrees = 4f;
+        private const float ThickPlateMaxDegrees = 6f;
 
         private static float NoseGrip(ShellInfo shell)
         {
@@ -251,24 +366,39 @@ namespace ArmorFragments
         // 90 means it cannot ricochet at all (a plate of no thickness).
         //  - hardness: the harder the armor is compared with the shell, the sooner it deflects it;
         //  - speed: a faster shell digs in and ricochets later;
-        //  - the nose: an AP cap grips the slope (+6 degrees), a bare blunt nose a little (+3);
+        //  - the nose: an AP cap grips the slope (+6 degrees), a bare blunt nose about holds (-1), a bare pointed nose or a core skids (-5);
         //  - a thin plate (ThinPlateRicochet): it pushes the nose aside only until the nose is through it, so it turns the shell less;
+        //  - a thick plate (over one caliber): the nose can't break through it, so the slope turns it sooner (up to -6);
         //  - then the global multiplier, and a small random shift (0..100% randomness).
         // jitter: false leaves out the random shift (the designer's pen tester shows the angle itself).
         public static float RicochetCriticalAngle(ArmorTag armor, ShellInfo shell, out string breakdown, bool jitter = true)
         {
             float reference = ArmorFragmentsPlugin.ArmorRicochetAngle.Value;
+            float thicknessToCaliber = armor.Thickness / Mathf.Max(shell.CaliberMm, 1f);
+            string terms;
+            float angle;
 
-            float relativeHardness = Mathf.Max(armor.Hardness, 1f) / Mathf.Max(shell.Hardness, 1f);
-            float hardnessTerm = -HardnessStepDegrees * Mathf.Log(relativeHardness, 2f);
+            if (shell.Core)
+            {
+                angle = CoreRicochetAngle(armor, shell, reference, out terms);
+            }
+            else
+            {
+                float relativeHardness = Mathf.Max(armor.Hardness, 1f) / Mathf.Max(shell.Hardness, 1f);
+                float hardnessTerm = -HardnessStepDegrees * Mathf.Log(relativeHardness, 2f);
 
-            float speedTerm = SpeedStepDegrees * Mathf.Log(Mathf.Max(shell.Speed, 1f) / ReferenceSpeed, 2f);
-            float noseTerm = shell.ApCap ? CapRicochetDegrees : (shell.BluntNose ? BluntRicochetDegrees : 0f);
+                float speedTerm = SpeedStepDegrees * Mathf.Log(Mathf.Max(shell.Speed, 1f) / ReferenceSpeed, 2f);
+                float noseTerm = shell.ApCap ? CapRicochetDegrees : (shell.BluntNose ? BluntRicochetDegrees : PointedRicochetDegrees);
+                float thickTerm = -Mathf.Min(ThickPlateDegrees * Mathf.Max(thicknessToCaliber - 1f, 0f), ThickPlateMaxDegrees);
 
-            float angle = Mathf.Clamp(reference + hardnessTerm + speedTerm + noseTerm, 10f, 85f);
+                angle = Mathf.Clamp(reference + hardnessTerm + speedTerm + noseTerm + thickTerm, 10f, 85f);
+                terms = "reference " + reference.ToString("F0") + ", hardness " + hardnessTerm.ToString("+0.0;-0.0") +
+                        ", speed " + speedTerm.ToString("+0.0;-0.0") + ", nose " + noseTerm.ToString("+0.0;-0.0") +
+                        ", thick plate " + thickTerm.ToString("+0.0;-0.0");
+            }
 
             float thick = angle;
-            angle = ThinPlateRicochet(angle, armor.Thickness / Mathf.Max(shell.CaliberMm, 1f));
+            angle = ThinPlateRicochet(angle, thicknessToCaliber);
             float thinTerm = angle - thick;
 
             angle = Mathf.Clamp(angle * ArmorFragmentsPlugin.ArmorRicochetMultiplier.Value, 0f, 90f);
@@ -276,12 +406,45 @@ namespace ArmorFragments
             float shift = jitter ? Random.Range(-1f, 1f) * JitterMaxDegrees * (ArmorFragmentsPlugin.RicochetRandomness.Value / 100f) : 0f;
             angle = Mathf.Clamp(angle + shift, 0f, 90f);
 
-            breakdown = "reference " + reference.ToString("F0") + ", hardness " + hardnessTerm.ToString("+0.0;-0.0") +
-                        ", speed " + speedTerm.ToString("+0.0;-0.0") + ", nose " + noseTerm.ToString("+0.0;-0.0") +
-                        ", thin plate " + thinTerm.ToString("+0.0;-0.0") +
+            breakdown = terms + ", thin plate " + thinTerm.ToString("+0.0;-0.0") +
                         ", multiplier " + ArmorFragmentsPlugin.ArmorRicochetMultiplier.Value.ToString("F2") +
                         ", random " + shift.ToString("+0.0;-0.0");
             return angle;
+        }
+
+        // A sub-caliber core's ricochet angle on a thick plate, from Tate's ricochet criterion (Tate 1979, "A simple estimate of the minimum
+        // target obliquity required for the ricochet of a high speed long rod projectile"): a penetrator ricochets when the plate's push turns
+        // it out of the plate before its nose is in, which happens from the obliquity where
+        //
+        //     tan^3(angle) = 2/3 x (penetrator density x speed^2 / plate strength) x (1 + (L/D)^2) / (L/D)
+        //
+        // The criterion is used as a ratio against the one point the steel shells are fitted to, so its own constant drops out: a bare pointed
+        // steel shot of the reference length (ShellDesign.DefaultLength) at ReferenceSpeed on rolled armor ricochets from the reference angle
+        // plus PointedRicochetDegrees. The core's tan^3 is that one's times its density over steel's, its speed squared over the reference
+        // speed's, its shape term over the reference shot's, and over the plate's strength against rolled armor's (strength as hardness).
+        // A core's own hardness doesn't enter: what resists the turn is its momentum (a steel shell's soft nose deforming is in its own rule).
+        private static float CoreRicochetAngle(ArmorTag armor, ShellInfo shell, float reference, out string terms)
+        {
+            float anchor = Mathf.Clamp(reference + PointedRicochetDegrees, 10f, 85f);
+            float density = (shell.CoreDensity > 0f ? shell.CoreDensity : SteelDensity) / SteelDensity;
+            float speed = Mathf.Pow(Mathf.Max(shell.Speed, 1f) / ReferenceSpeed, 2f);
+            float width = Mathf.Max(shell.CoreCaliberMm > 0f ? shell.CoreCaliberMm : shell.CaliberMm, 0.1f);
+            float shape = TateShape(Mathf.Max(shell.PenLengthMm, width) / width) / TateShape(ShellDesign.DefaultLength);
+            float strength = Mathf.Max(armor.Hardness, 1f) / 100f;
+
+            float tan3 = Mathf.Pow(Mathf.Tan(anchor * Mathf.Deg2Rad), 3f) * density * speed * shape / strength;
+            float angle = Mathf.Clamp((float)System.Math.Atan(Mathf.Pow(tan3, 1f / 3f)) * Mathf.Rad2Deg, 10f, 85f);
+            terms = "core (Tate): steel shot " + anchor.ToString("F0") + ", density x" + density.ToString("F2") + ", speed x" + speed.ToString("F2") +
+                    ", shape x" + shape.ToString("F2") + ", plate strength /" + strength.ToString("F2") + " -> " + angle.ToString("F1");
+            return angle;
+        }
+
+        private const float SteelDensity = 7850f;
+
+        private static float TateShape(float lengthToDiameter)
+        {
+            float l = Mathf.Max(lengthToDiameter, 0.1f);
+            return (1f + l * l) / l;
         }
 
         // The ricochet angle on a plate 'thicknessToCaliber' calibers thick, from the angle on a thick plate (Tate 1979: the plate pushes the
