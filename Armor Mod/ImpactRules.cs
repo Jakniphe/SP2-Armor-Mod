@@ -95,10 +95,13 @@ namespace ArmorFragments
                                                           !shell.Core || shell.CoreShatters);
             d.Shattered = random && d.ShatterChance > 0f && Random.value < d.ShatterChance;
 
-            // 5) Through or not. A round that punched a plug goes on with what Recht-Ipson leaves it (and what of its body the plate didn't
-            //    strip); otherwise the plate takes its share from the core's energy.
+            // 5) Through or not: de Marre says whether it gets through (the energy at its ballistic limit), Lambert's residual law what it
+            //    keeps behind the plate (EnergyModel.ResidualShare). A round that punched a plug goes on with what the plug's limit leaves it
+            //    (and what of its body the plate didn't strip), if that is more.
             d.EnergyIn = d.Shattered ? shell.Energy * ArmorMaterial.ShatteredEnergyShare : shell.Energy;
             d.Absorbed = EnergyModel.ArmorAbsorption(plate, shell, angle, out d.EffectiveMm);
+            if (d.Absorbed < d.EnergyIn)
+                d.Absorbed = d.EnergyIn * (1f - EnergyModel.ResidualShare(d.EnergyIn, d.Absorbed, shell.Mass, shell.PenCaliberMm, plate.Thickness, angle));
             // (The plate gives way the easier way: by the plug when that leaves the round more than the core would keep.)
             float plugLeft = 0.5f * shell.Mass * d.Plug.ResidualSpeed * d.Plug.ResidualSpeed;
             if (d.Plug.Plugged && !d.Shattered && plugLeft > d.EnergyIn - d.Absorbed)

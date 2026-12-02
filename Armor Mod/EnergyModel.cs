@@ -300,6 +300,25 @@ namespace ArmorFragments
             return shellEnergy * Mathf.Pow(Mathf.Max(resistingMm, 0f) / limitMm, 2f * DeMarreThickness);
         }
 
+        // What a shell keeps behind a plate it gets through (a share of the energy it brought). de Marre sets the ballistic limit (whether it
+        // gets through: the energy AbsorbedEnergy gives is the energy at that limit), and Lambert's residual-speed law (Lambert 1978, fitted
+        // to US Army firings of rods and shot into rolled armor) says what speed it leaves with:
+        //     v_r = a x (v^p - v_limit^p)^(1/p),   a = m / (m + m_plug / 3),   p = 2 + z / 3,   z = (T / D) x sec(angle)^0.75
+        // m_plug is the steel the shell's width cuts out along its path (pi D^2 / 4 x T sec(angle)); on average the shell drives a third of
+        // it along. On a thin plate it keeps nearly everything, on one near its limit little, and a thicker plate always costs more.
+        public static float ResidualShare(float energyIn, float limitEnergy, float massKg, float caliberMm, float thicknessMm, float angleDegrees)
+        {
+            if (energyIn <= 0f || limitEnergy >= energyIn) return 0f;
+            float limit = Mathf.Sqrt(Mathf.Max(limitEnergy, 0f) / energyIn);   // v_limit / v
+            float sec = 1f / Mathf.Max(Mathf.Cos(Mathf.Clamp(angleDegrees, 0f, 89f) * Mathf.Deg2Rad), 0.1f);
+            float d = Mathf.Max(caliberMm, 1f) / 1000f, t = Mathf.Max(thicknessMm, 0f) / 1000f, m = Mathf.Max(massKg, 0.001f);
+            float plug = 7850f * Mathf.PI * 0.25f * d * d * t * sec;
+            float a = m / (m + plug / 3f);
+            float p = 2f + (t / d) * Mathf.Pow(sec, LambertObliquity) / 3f;
+            float residual = a * Mathf.Pow(Mathf.Max(1f - Mathf.Pow(limit, p), 0f), 1f / p);   // v_r / v
+            return residual * residual;
+        }
+
         // Energy (joules) the armor takes from the shell (de Marre, above). The plate resists with its thickness along the shell's path
         // (SlopedThicknessMm: a slanted hit crosses more of it) times its steel: 1 for rolled armor of good quality; harder resists more,
         // poorer less, and a hard plate much thinner than the shell is wide breaks (ArmorMaterial).
@@ -323,10 +342,12 @@ namespace ArmorFragments
             return low;
         }
 
-        // Overmatch: a shell more than twice as wide as the plate is thick cuts straight through it rather than crossing its slant, so the
-        // slant counts less the more it overmatches the plate (fully at a caliber of OvermatchLimit x the thickness, where only the plate's
-        // own thickness is left). Up to twice as wide, the slope multiplier's T/D term covers it.
+        // Overmatch: a shell more than twice as wide as the plate is thick cuts through it rather than biting into its slant, so the slant
+        // costs it less the more it overmatches the plate. The slope rule above (fitted to plates 0.6 calibers thick and up) goes over to
+        // Lambert's for thin plates, thickness x sec(angle)^LambertObliquity (fitted to plates of any thickness), from OvermatchStart to
+        // OvermatchLimit calibers per thickness. Up to twice as wide, the slope multiplier's T/D term covers it.
         private const float OvermatchStart = 2f;
+        private const float LambertObliquity = 0.75f;
 
         // How far a shell overmatches a plate: 0 up to OvermatchStart calibers per thickness, 1 from OvermatchLimit.
         public static float OvermatchShare(float caliberMm, float thicknessMm)
@@ -340,7 +361,10 @@ namespace ArmorFragments
         {
             float caliber = shell.PenCaliberMm;
             float overmatch = OvermatchShare(caliber, armor.Thickness);
-            effectiveThicknessMm = SlopedThicknessMm(armor.Thickness, angleDegrees * (1f - overmatch), caliber, shell.ApCap);
+            float sloped = SlopedThicknessMm(armor.Thickness, angleDegrees, caliber, shell.ApCap);
+            float thin = armor.Thickness * Mathf.Pow(1f / Mathf.Max(Mathf.Cos(Mathf.Clamp(angleDegrees, 0f, 89f) * Mathf.Deg2Rad), 0.1f),
+                                                     LambertObliquity);
+            effectiveThicknessMm = Mathf.Lerp(sloped, Mathf.Min(thin, sloped), overmatch);
             float steel = ArmorMaterial.ResistanceFactor(armor.HardnessBhn, armor.Quality,
                                                          armor.Thickness / Mathf.Max(caliber, 1f));
             return AbsorbedEnergy(shell.Energy, effectiveThicknessMm * steel, PenetrationLimitMm(shell));
