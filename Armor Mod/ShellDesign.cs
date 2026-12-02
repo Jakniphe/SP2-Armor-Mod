@@ -42,8 +42,31 @@ namespace ArmorFragments
         public const float HeatCharge = 15f;            // percent
         public const float HeatBodyBhn = 250f;          // a thin mild-steel body
 
+        // Sub-caliber shells (APCR / HVAP): a hard core inside a light full-caliber body. The whole round flies (its body is the streamlined
+        // shape, so it drags as a windshielded shell); at a plate the body crumples and the core alone goes in (ShellInfo.MeetPlate).
+        // The core is CorePercent of the caliber wide and CoreLengthShare of the round long (at the default 3.5 calibers, 1.47 calibers: the
+        // 7.5 cm PzGr 40 had a core 28 mm wide and 111 mm long); the body is light alloy with a steel base and nose. A longer round has a
+        // longer, heavier core.
+        // Windshield: off, APCR (the German style, a ballistic cap on the core); on, HVAP (the US style, a light alloy windshield over a full
+        // body). Both are streamlined, but the windshield's long ogive slips through the air better: fitted to the recorded fall of
+        // penetration with range (5 German rounds, the M93 and T30E16), the German style drags ApcrForm and the US style HvapForm times a
+        // windshielded shell (ShellAero.ExtraForm), about 12% less. The windshield also adds its weight.
+        public const float ApcrForm = 0.98f;
+        public const float HvapForm = 0.86f;
+        public const int ApcrType = 2;
+        public const float DefaultCorePercent = 40f;
+        public const float MinCorePercent = 20f;
+        public const float MaxCorePercent = 60f;
+        public const float CoreLengthShare = 0.42f;
+        public const float BodyDensity = 3200f;         // kg/m3
+
         public bool Modded;             // a mod cannon's shell (false: the game's own)
         public bool Heat;               // a shaped charge (HEAT) instead of a steel shell
+        public bool SubCaliber;         // a core in a light body (APCR / HVAP)
+        public CoreMaterial Core;       // the core's material
+        public float CorePercent;       // the core's diameter, percent of the caliber
+        public float CoreMassKg;
+        public float CoreLengthMm;
         public ShellEra Era;            // the technology it was made with (ShellEras)
         public float FillerStrength;    // its filler against TNT (the era's)
         public float CaliberMm;
@@ -59,10 +82,21 @@ namespace ArmorFragments
         public float HardnessBhn;       // the nose's steel (ArmorMaterial)
         public float Quality;           // percent
 
-        // In the hit model's percent scale (100 = a hardened AP nose).
+        // In the hit model's percent scale (100 = a hardened AP nose), which is made for steel: a carbide core counts as the hardest steel there.
         public float Hardness
         {
-            get { return ArmorMaterial.ShellPercent(HardnessBhn); }
+            get { return ArmorMaterial.ShellPercent(Mathf.Min(HardnessBhn, ArmorMaterial.MaxShellBhn)); }
+        }
+
+        public float CoreCaliberMm
+        {
+            get { return SubCaliber ? CaliberMm * CorePercent / 100f : CaliberMm; }
+        }
+
+        // The shape the air sees: a windshield, or a sub-caliber round's streamlined body.
+        public bool Streamlined
+        {
+            get { return Windshield || SubCaliber; }
         }
 
         // The bare blunt nose under a windshield (APBC): it bites into slopes a little better than a pointed one.
@@ -123,6 +157,7 @@ namespace ArmorFragments
                 if (!Modded) return Explosive ? "HE (game shell)" : "AP (game shell)";
                 if (Sphere) return Explosive ? "Explosive ball" : "Solid ball";
                 if (Heat) return "HEAT";
+                if (SubCaliber) return Windshield ? "HVAP" : "APCR";
                 if (FillerPercent <= 0f)
                     return ApCap ? (Windshield ? "APCBC" : "APC") : (Windshield ? "APBC" : "AP");
                 if (FillerPercent <= ApheMaxFiller)
@@ -195,6 +230,26 @@ namespace ArmorFragments
                 return design;
             }
 
+            if (tag.ShellType == ApcrType && !design.Sphere)
+            {
+                // APCR / HVAP: the core of its material in a light body; solid.
+                design.SubCaliber = true;
+                design.Core = CoreMaterials.Clamp(tag.CoreMaterial ?? (int)CoreMaterials.Default);
+                design.CorePercent = Mathf.Clamp(tag.CorePercent ?? DefaultCorePercent, MinCorePercent, MaxCorePercent);
+                design.HardnessBhn = CoreMaterials.Bhn(design.Core);
+                design.Fuze = FuzeKind.None;
+                design.CasingBrittleness = 0f;
+                float d = design.CaliberMm / 1000f, dc = design.CoreCaliberMm / 1000f;
+                float coreLength = CoreLengthShare * design.LengthCalibers * d;
+                float coreVolume = Mathf.PI * 0.25f * dc * dc * coreLength;
+                float bodyVolume = Mathf.Max(Mathf.PI * 0.25f * d * d * design.LengthCalibers * d * SlugSolidShare - coreVolume, 0f);
+                design.CoreLengthMm = coreLength * 1000f;
+                design.CoreMassKg = Mathf.Max(coreVolume * CoreMaterials.Density(design.Core), 0.001f);
+                design.Windshield = tag.Windshield;
+                design.MassKg = (design.CoreMassKg + bodyVolume * BodyDensity) * (1f + (design.Windshield ? WindshieldShare : 0f));
+                return design;
+            }
+
             design.ApCap = tag.ApCap && !design.Sphere;
             design.Windshield = tag.Windshield && !design.Sphere;
 
@@ -250,6 +305,19 @@ namespace ArmorFragments
             shell.JetMm = JetMm;
             shell.NoseStandoffCD = Heat ? NoseStandoffCD : 0f;
             shell.BreakupCD = ShellEras.BreakupCD(Era);
+            shell.PenLengthMm = LengthM * 1000f;
+            shell.Core = SubCaliber;
+            if (SubCaliber)
+            {
+                shell.CoreCaliberMm = CoreCaliberMm;
+                shell.CoreMass = CoreMassKg;
+                shell.CoreMat = Core;
+                shell.PenLengthMm = CoreLengthMm;
+                shell.CoreDensity = CoreMaterials.Density(Core);
+                shell.CoreToughness = CoreMaterials.Toughness(Core);
+                shell.CoreShatters = CoreMaterials.CanShatter(Core);
+                shell.CoreIncendiary = Core == CoreMaterial.DepletedUranium;
+            }
             if (Modded) shell.Custom = Nose;
         }
 

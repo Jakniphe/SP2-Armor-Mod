@@ -114,21 +114,27 @@ namespace ArmorFragments
         private const float BrinellPascal = 9.81e6f;    // 1 BHN (kgf/mm2) in pascals
         private const float NoseBreakOverload = 1.13f;  // the reference nose (600 BHN, 80% quality, solid, pointed)
 
+        // A sub-caliber core of another material: density (kg/m3) in the dynamic pressure, its own toughness (0..1; below 0: shell steel of
+        // its hardness), and canBreak false for a core that only deforms (tungsten alloy, uranium: only a poor one's flaws break it).
+        // Cemented carbide (1300 BHN of flow pressure, toughness 0.05, 14.5 t/m3) starts breaking on rolled armor at about 1020 m/s square
+        // to it (950 at 30 degrees) and on a face-hardened plate at about 780 m/s.
         public static float ShatterChance(float faceBhn, float shellBhn, float shellQualityPercent, bool apCap, bool bluntNose, float fillerFraction,
-                                          float speed, float angleDegrees, float thicknessToCaliber)
+                                          float speed, float angleDegrees, float thicknessToCaliber,
+                                          float density = SteelDensity, float toughness = -1f, bool canBreak = true)
         {
             float v = Mathf.Max(speed, 0f);
             float face = apCap ? Mathf.Min(faceBhn, CapBhn) : faceBhn;
             float bend = 1f + 0.3f * Mathf.Sin(Mathf.Clamp(angleDegrees, 0f, 90f) * Mathf.Deg2Rad);
-            float contact = face * BrinellPascal + 0.5f * SteelDensity * v * v * bend;
+            float contact = face * BrinellPascal + 0.5f * density * v * v * bend;
             float thick = Mathf.Clamp01(thicknessToCaliber / 0.8f);
             float overload = contact / (Mathf.Max(shellBhn, 50f) * BrinellPascal) * thick;
 
             float walls = Mathf.Clamp(1f - 1.5f * Mathf.Clamp01(fillerFraction), 0.2f, 1f);
-            float holds = ShellToughness(shellBhn, shellQualityPercent) * (bluntNose ? 1.6f : 1f) * walls;
+            float own = toughness >= 0f ? toughness : ShellToughness(shellBhn, shellQualityPercent);
+            float holds = own * (bluntNose ? 1.6f : 1f) * walls;
             float reference = ShellToughness(ReferenceShellBhn, DefaultShellQuality);
             float breaks = NoseBreakOverload * (0.6f + holds) / (0.6f + reference);
-            float chance = Mathf.Clamp01((overload - breaks) / (0.5f * breaks));
+            float chance = canBreak ? Mathf.Clamp01((overload - breaks) / (0.5f * breaks)) : 0f;
 
             // Flaws of a poorly made shell, on any real impact.
             float q = Mathf.Clamp01(shellQualityPercent / 100f);

@@ -7,7 +7,7 @@
 <style>
   :root {
     --bg: #14171b; --panel: #1c2026; --panel2: #22272e; --line: #333a43; --ink: #e4e7eb; --muted: #8d96a2;
-    --through: #3fb27f; --blocked: #c4584f; --ricochet: #4c93dc; --burst: #e2a33a; --accent: #e2a33a;
+    --through: #3fb27f; --blocked: #c4584f; --ricochet: #4c93dc; --glance: #8a6fd1; --burst: #e2a33a; --accent: #e2a33a;
     font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; color: var(--ink);
   }
   * { box-sizing: border-box; }
@@ -57,7 +57,10 @@
   <div class="inputs">
     <fieldset>
       <legend>Shell</legend>
+      <div class="row"><label for="ShellType">Type</label><select id="ShellType"><option value="0">AP / HE</option><option value="2">APCR / HVAP</option></select><span></span></div>
+      <div class="row" id="coreMatRow"><label for="CoreMaterial">Core</label><select id="CoreMaterial"><option value="0">Tungsten carbide</option><option value="1">Tungsten alloy</option><option value="2">Depleted uranium</option><option value="3">Steel</option></select><span></span></div>
       <div id="shellRows"></div>
+      <div id="coreRows"></div>
       <div class="checks">
         <label><input type="checkbox" id="Sphere">Sphere</label>
         <label><input type="checkbox" id="ApCap">AP cap</label>
@@ -101,7 +104,7 @@
       <div class="card"><h2>Gets through, by range</h2><canvas id="range" height="240"></canvas>
         <div class="legend"><span><i style="background:var(--through)"></i>at 0 deg</span><span><i style="background:var(--accent)"></i>at this angle</span><span><i style="background:var(--muted)"></i>this plate</span></div></div>
       <div class="card"><h2>Angle against thickness</h2><canvas id="map" height="240"></canvas>
-        <div class="legend"><span><i style="background:var(--through)"></i>through</span><span><i style="background:var(--blocked)"></i>blocked</span><span><i style="background:var(--ricochet)"></i>ricochet</span><span><i style="background:var(--burst)"></i>bursts on face</span><span>white stripes: shatter chance</span></div></div>
+        <div class="legend"><span><i style="background:var(--through)"></i>through</span><span><i style="background:var(--blocked)"></i>blocked</span><span><i style="background:var(--ricochet)"></i>ricochet</span><span><i style="background:var(--glance)"></i>glances off</span><span><i style="background:var(--burst)"></i>bursts on face</span><span>white stripes: shatter chance</span></div></div>
       <div class="card"><h2>Shatter chance, by impact speed</h2><canvas id="speed" height="240"></canvas>
         <div class="note">On this plate at this angle. The marker is the speed at the chosen range.</div></div>
     </div>
@@ -119,6 +122,9 @@ const SHELL = [
   ["ShellBhn", "Shell hardness", 200, 700, 10, 600, "BHN"],
   ["ShellQuality", "Shell quality", 0, 100, 5, 80, "%"],
 ];
+const CORE = [
+  ["CorePct", "Core width", 20, 60, 1, 40, "%"],
+];
 const FUZE = [
   ["DelayMs", "Fuze delay", 0, 50, 0.1, 1.5, "ms"],
   ["SensitivityMm", "Sensitivity", 0, 100, 1, 10, "mm"],
@@ -133,12 +139,12 @@ const SHOT = [
   ["RangeM", "Range", 0, 4000, 50, 500, "m"],
   ["Shots", "Shots", 10, 2000, 10, 200, ""],
 ];
-const COLORS = { through: "#3fb27f", blocked: "#c4584f", ricochet: "#4c93dc", burst: "#e2a33a", shatter: "#d8d8d8", accent: "#e2a33a", muted: "#8d96a2", ink: "#e4e7eb", line: "#333a43", steel: "#8a929c" };
+const COLORS = { through: "#3fb27f", blocked: "#c4584f", ricochet: "#4c93dc", glance: "#8a6fd1", burst: "#e2a33a", shatter: "#d8d8d8", accent: "#e2a33a", muted: "#8d96a2", ink: "#e4e7eb", line: "#333a43", steel: "#8a929c" };
 const TALLY_COLORS = {
   "Through": COLORS.through, "Through, bursts inside": "#2f8f63", "Through, fuze not started": "#7fd1aa",
   "Blocked": COLORS.blocked, "Blocked, bursts on the face of the stop": "#a03f38",
   "Shattered, pieces through": "#bfc5cb", "Shattered, blocked": "#6d737a",
-  "Ricochet": COLORS.ricochet, "Bursts on the face": COLORS.burst,
+  "Ricochet": COLORS.ricochet, "Glances off": COLORS.glance, "Bursts on the face": COLORS.burst,
 };
 
 const state = {};
@@ -158,7 +164,11 @@ function makeRows(target, defs) {
     n.addEventListener("change", () => { r.value = n.value; state[field] = +n.value; schedule(); });
   }
 }
-makeRows("shellRows", SHELL); makeRows("fuzeRows", FUZE); makeRows("plateRows", PLATE); makeRows("shotRows", SHOT);
+makeRows("shellRows", SHELL); makeRows("coreRows", CORE); makeRows("fuzeRows", FUZE);
+for (const id of ["ShellType", "CoreMaterial"]) {
+  state[id] = 0;
+  document.getElementById(id).addEventListener("change", e => { state[id] = +e.target.value; schedule(); });
+} makeRows("plateRows", PLATE); makeRows("shotRows", SHOT);
 for (const id of ["Sphere", "ApCap", "Windshield", "FaceHardened"]) {
   state[id] = false;
   document.getElementById(id).addEventListener("change", e => { state[id] = e.target.checked; schedule(); });
@@ -167,7 +177,10 @@ const seg = document.getElementById("fuzeSeg");
 function paintSeg() {
   for (const b of seg.children) b.classList.toggle("on", (b.dataset.v === "1") === delayFuze);
   document.getElementById("fuzeRows").style.display = delayFuze ? "" : "none";
-  document.getElementById("fuzeBox").style.display = state.FillerPct > 0 ? "" : "none";   // a solid shell has no fuze
+  const core = state.ShellType === 2;
+  document.getElementById("fuzeBox").style.display = state.FillerPct > 0 && !core ? "" : "none";   // a solid shell has no fuze
+  document.getElementById("coreRows").style.display = core ? "" : "none";
+  document.getElementById("coreMatRow").style.display = core ? "" : "none";
 }
 seg.addEventListener("click", e => { if (!e.target.dataset.v) return; delayFuze = e.target.dataset.v === "1"; paintSeg(); schedule(); });
 paintSeg();
@@ -187,7 +200,7 @@ async function run() {
 }
 
 const f0 = v => (+v).toFixed(0), f1 = v => (+v).toFixed(1), f2 = v => (+v).toFixed(2);
-function verdictColor(r) { return r.BurstOnFace ? COLORS.burst : r.Ricochet ? COLORS.ricochet : r.Blocked ? COLORS.blocked : COLORS.through; }
+function verdictColor(r) { return r.BurstOnFace ? COLORS.burst : r.Verdict === "Glances off" ? COLORS.glance : r.Ricochet ? COLORS.ricochet : r.Blocked ? COLORS.blocked : COLORS.through; }
 
 function draw(r) {
   if (r.Settings) document.getElementById("src").textContent =
@@ -273,7 +286,7 @@ function drawMap(r) {
   const L = 44, R = w - 10, T = 22, B = h - 34;
   const cols = r.MapAngles.length, rows = r.MapThickness.length;
   const cw = (R - L) / cols, ch = (B - T) / rows;
-  const fills = [COLORS.through, COLORS.blocked, COLORS.ricochet, COLORS.burst];
+  const fills = [COLORS.through, COLORS.blocked, COLORS.ricochet, COLORS.burst, COLORS.glance];
   for (let t = 0; t < rows; t++) for (let c = 0; c < cols; c++) {
     const x = L + c * cw, y = B - (t + 1) * ch;
     g.globalAlpha = 0.85; g.fillStyle = fills[r.MapOutcome[t][c]]; g.fillRect(x, y, cw + 0.5, ch + 0.5);

@@ -506,16 +506,20 @@ namespace ArmorFragments
 
         private static readonly Dictionary<PartScript, PitBuffer> Pits = new Dictionary<PartScript, PitBuffer>();
 
+        // A piece at least this heavy (kg) dents any plate it meets, marked or not: a core's pieces, a plug, a large chunk of spall.
+        private const float HeavyPieceKg = 0.05f;
+
         public static void OnFragment(PartScript part, bool passed, Vector3 point, Vector3 normalFacing, Vector3 direction,
-                                      float diameterMeters, float strength, float delay)
+                                      float diameterMeters, float strength, float delay, float massKg)
         {
             delay = RealTime(delay, false);
             if (!Visuals || part == null || part.Aircraft == null || part.Aircraft.LoadContext != CraftLoadContext.Flight) return;
 
-            // A fragment's pit is small and there are hundreds: it goes only on a plate that a shell has already marked. A plate that only a fragment
-            // touched is left as the game draws it (setting it up for a pit gave it a tile and switched it to the Lit material, and the atlas filled up
-            // with plates nobody could tell had been hit).
-            if (!AlreadyMarked(part)) return;
+            // A fragment's pit is small and there are hundreds: a light one goes only on a plate that a shell has already marked. A plate that
+            // only light fragments touched is left as the game draws it (setting it up for a pit gives it a tile and switches it to the Lit
+            // material, and the atlas would fill up with plates nobody could tell had been hit). A heavy piece (HeavyPieceKg) leaves a dent you
+            // can see, so it marks a plate of its own; a shot has only a few of them.
+            if (massKg < HeavyPieceKg && !AlreadyMarked(part)) return;
             PlateInfo info = InfoOf(part);
             if (info == null) return;
 

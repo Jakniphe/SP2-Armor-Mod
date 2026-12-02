@@ -79,6 +79,8 @@ namespace ArmorFragments
         // The shell's build (see ShellDesign):
         public int? ShellType;             // t: 0 or none = a steel shell (AP to HE), 1 = HEAT (a shaped charge)
         public int? Era;                   // y: the technology it was made with (ShellEra; none = an older tag, its quality from u=)
+        public float? CorePercent;         // p: a sub-caliber core's diameter, percent of the caliber (none = the type's default)
+        public int? CoreMaterial;          // m: its material (CoreMaterial; none = tungsten carbide)
         public float? LengthCalibers;      // l: the shell's length in calibers (none = ShellDesign.DefaultLength)
         public bool ApCap;                 // c=1: a cap of softer steel over the hard nose
         public bool Windshield;            // w=1: a thin hollow ballistic cap over the nose (or over the AP cap)
@@ -255,6 +257,8 @@ namespace ArmorFragments
                         ShellQuality = Mathf.Clamp(Get(values, "u", ArmorMaterial.DefaultShellQuality), 0f, 100f),
                         ShellType = OptionalInt(values, "t"),
                         Era = OptionalInt(values, "y"),
+                        CorePercent = Optional(values, "p"),
+                        CoreMaterial = OptionalInt(values, "m"),
                         LengthCalibers = Optional(values, "l"),
                         ApCap = Get(values, "c", 0f) > 0.5f,
                         Windshield = Get(values, "w", 0f) > 0.5f,
@@ -348,6 +352,8 @@ namespace ArmorFragments
                 Append(name, "[CAN n=" + Number(tags.Cannon.ShellBhn) + " u=" + Number(tags.Cannon.ShellQuality) +
                        (tags.Cannon.ShellType.HasValue && tags.Cannon.ShellType.Value != 0 ? " t=" + tags.Cannon.ShellType.Value : "") +
                        (tags.Cannon.Era.HasValue ? " y=" + tags.Cannon.Era.Value : "") +
+                       (tags.Cannon.CorePercent.HasValue ? " p=" + Number(tags.Cannon.CorePercent.Value) : "") +
+                       (tags.Cannon.CoreMaterial.HasValue ? " m=" + tags.Cannon.CoreMaterial.Value : "") +
                        (tags.Cannon.LengthCalibers.HasValue ? " l=" + Number(tags.Cannon.LengthCalibers.Value) : "") +
                        (tags.Cannon.ApCap ? " c=1" : "") +
                        (tags.Cannon.Windshield ? " w=1" : "") +

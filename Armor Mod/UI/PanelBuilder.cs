@@ -129,6 +129,7 @@ namespace ArmorFragments.UI
             Widget row = Parent.Context.CreateWidgetFromTemplate("control-spinner-input-label", Parent, attributes);
             TMPro.TMP_InputField field = row != null ? row.GetComponentInChildren<TMPro.TMP_InputField>(true) : null;
             if (field == null) return null;
+            RedrawWhenShown.On(row);
             field.text = value ?? "";
             field.characterLimit = maxLength;
             string typedFrom = field.text;
@@ -147,7 +148,9 @@ namespace ArmorFragments.UI
                                     float value, string unit, Func<float, string> format,
                                     Action<float> changed, Action<float> released)
         {
-            SliderControl control = new SliderControl(Template("control-slider-text", label, tooltip, unit ?? ""));
+            Widget row = Template("control-slider-text", label, tooltip, unit ?? "");
+            RedrawWhenShown.On(row);
+            SliderControl control = new SliderControl(row);
             control.LabelText = label;
             control.SetRange(min, max, steps);
             control.ValueFormatter = format;

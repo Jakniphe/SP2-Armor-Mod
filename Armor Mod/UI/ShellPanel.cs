@@ -105,7 +105,8 @@ namespace ArmorFragments.UI
         }
 
         // Puts the game's shell controls at the end of 'builder's parent (the panel's content), in their order.
-        public static void AdoptGameControls(PanelBuilder builder)
+        // afterVelocity adds the mod's rows that go right under the game's Projectile Velocity slider.
+        public static void AdoptGameControls(PanelBuilder builder, Action<PanelBuilder> afterVelocity = null)
         {
             if (builder == null || !Alive || builder.Parent == null) return;
             foreach (string name in GameShellProperties)
@@ -115,7 +116,26 @@ namespace ArmorFragments.UI
                 if (control.Parent != builder.Parent)
                     moved.Add(new Moved { Control = control, Home = control.Parent, Index = control.Index });
                 builder.Parent.AddWidget(control);   // already here: to the end, after the header and the ones before it
+                if (name == "_projectileVelocity" && afterVelocity != null) afterVelocity(builder);
             }
+        }
+
+        // Sets the selected cannon's Projectile Velocity (m/s) as the game's own slider does: on its symmetric copies too, with an undo step,
+        // and the slider redrawn. Any value, past the slider's ends too. False if the game's control is not there.
+        public static bool SetGameVelocity(float metersPerSecond)
+        {
+            GenericPartPropertiesScript script = CannonProperties();
+            ConfigurableProperty property = script != null ? script.GetProperty("_projectileVelocity") as ConfigurableProperty : null;
+            if (property == null || property.CurrentPartModifier == null) return false;
+            string text = metersPerSecond.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var target in property.GetSymmetricModifiers(true))
+                target.PartModifier.OnGenericDesignerPropertyChanging(property.Member.Name, text);
+            property.SetValue(metersPerSecond, true, true, true);
+            foreach (var target in property.GetSymmetricModifiers(true))
+                target.PartModifier.OnGenericDesignerPropertyChanged(property.Member.Name, text);
+            property.RaiseValueCommitted();
+            property.RefreshUI();
+            return true;
         }
 
         private static void ReturnGameControls()

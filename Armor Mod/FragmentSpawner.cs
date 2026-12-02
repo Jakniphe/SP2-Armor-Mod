@@ -78,6 +78,8 @@ namespace ArmorFragments
                                  bool simulated = false, float leadTime = -1f, int plate = 1, int bounces = 0)
         {
             BeginBatch();
+            bool wasIncendiary = incendiary;
+            incendiary |= shell.CoreIncendiary;   // a uranium core: everything it and its plate throw from here burns
             try
             {
                 return SpawnCore(armor, armorTag, cannonTag, shell, point, direction, normal, angle, applyDamage,
@@ -85,6 +87,7 @@ namespace ArmorFragments
             }
             finally
             {
+                incendiary = wasIncendiary;
                 EndBatch();
             }
         }
@@ -124,7 +127,7 @@ namespace ArmorFragments
             // The marks of earlier shots: a hole the shell fits through lets it through as if the plate were not there (no burst, no fuze
             // started); one it does not fit meets the plate and widens. A dent makes the plate thinner where it was hit (see DamageMaps/).
             Vector3 facingNormal = Vector3.Dot(normal, direction) > 0f ? -normal : normal;
-            if (PlateDamageMaps.InHole(armor, point, facingNormal, shell.CaliberMm * 0.0005f))
+            if (PlateDamageMaps.InHole(armor, point, facingNormal, shell.PenCaliberMm * 0.0005f))
             {
                 ArmorFragmentsPlugin.Log.LogInfo(tag + "The shell hit a hole in the plate and flies on");
                 LastImpact.Record(tag + "Through a hole", angle, 0f, 0, 0, 0f);
@@ -169,8 +172,18 @@ namespace ArmorFragments
                 // Make the normal face the shell, then mirror the direction around it.
                 Vector3 n = Vector3.Dot(normal, direction) > 0f ? -normal : normal;
                 Vector3 reflected = Vector3.Reflect(direction, n).normalized;
+                if (decision.Glanced)
+                {
+                    // A glance skids along the face and leaves it low (ImpactRules.GlanceExitShare of the angle it came in at).
+                    Vector3 along = Vector3.ProjectOnPlane(direction, n);
+                    if (along.sqrMagnitude > 1e-6f)
+                    {
+                        float rise = (90f - angle) * ImpactRules.GlanceExitShare * Mathf.Deg2Rad;
+                        reflected = (along.normalized * Mathf.Cos(rise) + n * Mathf.Sin(rise)).normalized;
+                    }
+                }
 
-                // What the shell keeps after the bounce; the rest stays in the armor.
+                // What the shell keeps after the bounce; the rest stays in the armor (a glance leaves a deeper gouge: it kept less).
                 float energyOut = decision.RicochetEnergyOut;
                 LastImpact.Absorbed = shell.Energy - energyOut;
                 LastImpact.Residual = energyOut;
@@ -179,11 +192,15 @@ namespace ArmorFragments
                     PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Ricochet, point, n, reflected, shell.CaliberMm * 0.001f,
                                              1f - energyOut / Mathf.Max(shell.Energy, 1f), angle, leadTime,
                                              shell.Mass, shell.Speed, energyOut / Mathf.Max(shell.Energy, 1f), simulated, 0f, shell.Profile, shell.ApCap);
-                LastImpact.Record(tag + "Armor ricochet", angle, Mathf.Min(armorTolerated, 90f), 0, 1, 0f);
-                ArmorFragmentsPlugin.Log.LogInfo(
-                    tag + "Armor ricochet: angle " + angle.ToString("F0") + " >= critical " +
-                    armorTolerated.ToString("F0") + " deg, shell keeps " + EnergyModel.Kilojoules(energyOut) +
-                    " of " + EnergyModel.Kilojoules(shell.Energy) + " and flies on");
+                LastImpact.Record(tag + (decision.Glanced ? "Glanced off" : "Armor ricochet"), angle, Mathf.Min(armorTolerated, 90f), 0, 1, 0f);
+                ArmorFragmentsPlugin.Log.LogInfo(decision.Glanced
+                    ? tag + "Glanced off: the plate stopped it at " + angle.ToString("F0") + " deg (below the " + armorTolerated.ToString("F0") +
+                      " deg ricochet angle) and the slope turned it away (glance chance " + (decision.GlanceChance * 100f).ToString("F0") +
+                      "%); it gouges the face, keeps " + EnergyModel.Kilojoules(energyOut) + " of " + EnergyModel.Kilojoules(shell.Energy) +
+                      " and skids on"
+                    : tag + "Armor ricochet: angle " + angle.ToString("F0") + " >= critical " +
+                      armorTolerated.ToString("F0") + " deg, shell keeps " + EnergyModel.Kilojoules(energyOut) +
+                      " of " + EnergyModel.Kilojoules(shell.Energy) + " and flies on");
 
                 // The bounced shell is the same shell: it flies on as a ballistic ray (through the parts it meets,
                 // paying energy in each; onto other armor, which is resolved in turn; a shell with a fuse still
@@ -239,6 +256,12 @@ namespace ArmorFragments
                 return ImpactOutcome.Blocked;
             }
             LastImpact.Residual = shellEnergy - absorbed;
+            if (decision.Plugged)
+                ArmorFragmentsPlugin.Log.LogInfo(tag + (shell.Core ? "The whole round" : "The shell") + " punched a full-caliber plug (" +
+                    decision.PlugCaliberMm.ToString("F0") + " mm, " + (decision.Plug.PlugMassKg * 1000f).ToString("F0") + " g of plate): " +
+                    (shell.Core ? "its body" : "it") + " pushed " + (decision.Plug.Pressure / 1e9f).ToString("F1") + " GPa, enough to shear up to " +
+                    decision.Plug.MostMm.ToString("F0") + " mm of plate at this angle (" + armorTag.Thickness.ToString("F0") + " here); limit speed " +
+                    decision.Plug.LimitSpeed.ToString("F0") + " m/s, it leaves at " + decision.Plug.ResidualSpeed.ToString("F0") + " m/s");
 
             // 3) It penetrates. The plate's brittleness decides how much of the leftover energy becomes
             //    fragments; the cloud decides where they go, how heavy each is, and how much each carries.
@@ -275,15 +298,70 @@ namespace ArmorFragments
                 ricochets + " ricochets, total damage " + totalDamage.ToString("F1") +
                 (applyDamage ? "" : " (not applied)") + BounceText());
 
+            // 3b) A sub-caliber core loses some of itself on the way through: the more of its energy the plate took, the more of it wears away
+            //     (up to CoreErodedShare of it for one that only just gets through), and that metal flies on ahead of it in a narrow, fast
+            //     cone. A carbide core that shattered goes on only as pieces: all of it, in a wider cone.
+            float coreSpent = 0f;
+            if (shell.Core)
+            {
+                float left = Mathf.Max(shellEnergy - absorbed - (fragments.Length > 0 ? cloud.TotalEnergy : 0f), 0f);
+                float speedOut = Mathf.Sqrt(2f * left / Mathf.Max(shell.Mass, 0.000001f));
+                // (A round that punched a plug: its body did the work, the core went through the hole whole.)
+                float share = shattered ? 1f : decision.Plugged ? 0f : CoreErodedShare * Mathf.Clamp01(absorbed / Mathf.Max(shellEnergy, 1f));
+                float lost = shell.PenMass * share;
+                if (lost > 0.001f && speedOut > 50f)
+                {
+                    FragmentSpec[] pieces = CoreFragments(shell, direction, lost, speedOut, shattered);
+                    int coreHit, coreBounces;
+                    float coreDamage;
+                    Launch(pieces, point, leaveOut, null, applyDamage, mask, leadTime, RayKind.None,
+                           out coreHit, out coreBounces, out coreDamage, resolved);
+                    coreSpent = 0.5f * lost * speedOut * speedOut;
+                    ArmorFragmentsPlugin.Log.LogInfo(tag + (shattered ? "The shattered core flies on as " : "The core wore away ") +
+                        (lost * 1000f).ToString("F0") + " g" + (shattered ? "" : " going through") + ": " + pieces.Length + " pieces at " +
+                        speedOut.ToString("F0") + " m/s, " + coreHit + " hit a part, damage " + coreDamage.ToString("F1") +
+                        (shell.CoreIncendiary ? " (burning uranium)" : ""));
+                    if (!shattered)
+                    {
+                        // The core wears from its nose: it gets shorter by the share of it that went (and an eroding core's reach with it).
+                        if (shell.CoreMass > 0.000001f) shell.PenLengthMm *= Mathf.Clamp01((shell.CoreMass - lost) / shell.CoreMass);
+                        shell.CoreMass -= lost;
+                        shell.Mass -= lost;
+                    }
+                }
+            }
+
+            // 3c) A punched-out plug flies on ahead of the shell, at its speed: one heavy piece of the plate (its energy is part of what the
+            //     plate took).
+            if (decision.Plugged && decision.Plug.PlugMassKg > 0.001f && decision.Plug.ResidualSpeed > 50f)
+            {
+                float v = decision.Plug.ResidualSpeed, m = decision.Plug.PlugMassKg;
+                FragmentSpec[] plugPiece =
+                {
+                    new FragmentSpec
+                    {
+                        Direction = direction.normalized, Mass = m, Speed = v, Energy = 0.5f * m * v * v,
+                        AreaCm2 = decision.Plug.PlugAreaCm2, Weight = 1f, Multiplicity = 1f,
+                    },
+                };
+                int plugHit, plugBounces;
+                float plugDamage;
+                Launch(plugPiece, point, leaveOut, null, applyDamage, mask, leadTime, RayKind.None,
+                       out plugHit, out plugBounces, out plugDamage, resolved);
+                ArmorFragmentsPlugin.Log.LogInfo(tag + "The plug flies on: " + (m * 1000f).ToString("F0") + " g at " + v.ToString("F0") +
+                    " m/s, " + (plugHit > 0 ? "it hit a part, damage " + plugDamage.ToString("F1") : "it hit nothing"));
+            }
+
             if (LeavesMarks(simulated, applyDamage))
                 PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Penetrated, point, facingNormal, direction,
-                                         shell.CaliberMm * 0.001f, Mathf.Clamp01(absorbed / Mathf.Max(shellEnergy, 1f)), angle, leadTime,
+                                         (decision.Plugged ? decision.PlugCaliberMm : shell.CaliberMm) * 0.001f, Mathf.Clamp01(absorbed / Mathf.Max(shellEnergy, 1f)), angle, leadTime,
                                          shell.Mass, markSpeed, 1f, simulated, EnergyModel.DeflectionDegrees(armorTag, shell, angle), shell.Profile, shell.ApCap, shattered);
 
             // 4) The shell is not spent by the plate: what the plate did not take and did not turn into
             //    fragments goes on, bent a little toward the plate's normal. (An explosive shell with a fuse
             //    carries its fuse in with it, and may burst inside; one without a fuse never gets here.)
-            float spalled = fragments.Length > 0 ? cloud.TotalEnergy : 0f;
+            float spalled = (fragments.Length > 0 ? cloud.TotalEnergy : 0f) + coreSpent;
+            if (shell.PenLengthMm > 0f) shell.AddPlateYaw(armorTag.Thickness, angle);   // the plate turns its axis a little (ShellInfo.YawDeg)
             if (shattered)
             {
                 ArmorFragmentsPlugin.Log.LogInfo(tag + "The shattered shell does not go on whole: only the plate's fragments get through");
@@ -383,7 +461,9 @@ namespace ArmorFragments
 
             ArmorFragmentsPlugin.Log.LogInfo(
                 tag + "Shell goes through plate " + plate + " with " + EnergyModel.Kilojoules(energyAfter) + " of " +
-                EnergyModel.Kilojoules(energyIn) + ", turned " + LastImpact.Deflection.ToString("F1") + " deg");
+                EnergyModel.Kilojoules(energyIn) + ", turned " + LastImpact.Deflection.ToString("F1") + " deg" +
+                (shell.YawDeg > 0.05f ? ", axis yawed " + shell.YawDeg.ToString("F1") + " deg (strikes " + shell.PenCaliberMm.ToString("F0") + " mm wide)" : "") +
+                (shell.Core ? ", core " + (shell.CoreMass * 1000f).ToString("F0") + " g, body " + ((shell.Mass - shell.CoreMass) * 1000f).ToString("F0") + " g left" : ""));
 
             // The ray restarts on the plate's FRONT surface, where the shell went in, with the plate ignored, not
             // past its back face. A part touching the back face (an ammo rack behind the armor) has its surface
@@ -609,6 +689,43 @@ namespace ArmorFragments
                 text.Append(" deg");
             }
             return text.ToString();
+        }
+
+        // The most of a sub-caliber core that wears away going through a plate (when the plate takes nearly all its energy).
+        private const float CoreErodedShare = 0.5f;
+        private const int CoreErodedPieces = 8;
+        private const int CoreShatteredPieces = 14;
+        private const float CoreErodedSpreadDegrees = 6f;
+        private const float CoreShatteredSpreadDegrees = 15f;
+
+        // The pieces of a core ('mass' kg of it) flying on at 'speed' around 'direction': chunks of the core's metal, equal in mass.
+        private static FragmentSpec[] CoreFragments(ShellInfo shell, Vector3 direction, float mass, float speed, bool shattered)
+        {
+            int count = shattered ? CoreShatteredPieces : CoreErodedPieces;
+            float spread = (shattered ? CoreShatteredSpreadDegrees : CoreErodedSpreadDegrees) * Mathf.Deg2Rad;
+            float density = shell.CoreDensity > 0f ? shell.CoreDensity : 7850f;
+            float each = mass / count;
+            float diameter = Mathf.Pow(6f * each / density / Mathf.PI, 1f / 3f);   // a ball of that metal
+            Vector3 axis = direction.normalized;
+            Vector3 side = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+            FragmentSpec[] pieces = new FragmentSpec[count];
+            for (int i = 0; i < count; i++)
+            {
+                float off = spread * Mathf.Sqrt(Random.value);
+                Vector3 dir = Quaternion.AngleAxis(off * Mathf.Rad2Deg, Quaternion.AngleAxis(Random.Range(0f, 360f), axis) * side) * axis;
+                float v = speed * Random.Range(0.85f, 1f);
+                pieces[i] = new FragmentSpec
+                {
+                    Direction = dir.normalized,
+                    Mass = each,
+                    Speed = v,
+                    Energy = 0.5f * each * v * v,
+                    AreaCm2 = Mathf.PI * 0.25f * diameter * diameter * 10000f,
+                    Weight = 1f,
+                    Multiplicity = 1f,
+                };
+            }
+            return pieces;
         }
 
         // Sends every fragment of a cloud flying from 'point' and follows each one.
@@ -881,7 +998,7 @@ namespace ArmorFragments
                             Deposit(part, plateIn * bundle, e.Point, dir, applyDamage, time, ref result);
                             if (faceMarks)
                                 PlateDamageMaps.OnFragment(part, false, e.Point, e.Normal, dir,
-                                                           RayPath.DiameterOf(slug.AreaM2 * 10000f), 0.6f, time);
+                                                           RayPath.DiameterOf(slug.AreaM2 * 10000f), 0.6f, time, slug.Mass);
                             path.Add(origin + dir * d, stopMarker, speed);
                             path.Final = RayKind.Hit;
                             ended = true;
@@ -891,7 +1008,7 @@ namespace ArmorFragments
                         Deposit(part, (plateIn - plateOut) * bundle, e.Point, dir, applyDamage, time, ref result);
                         if (faceMarks)
                             PlateDamageMaps.OnFragment(part, true, e.Point, e.Normal, dir,
-                                                       RayPath.DiameterOf(slug.AreaM2 * 10000f), 0.6f, time);
+                                                       RayPath.DiameterOf(slug.AreaM2 * 10000f), 0.6f, time, slug.Mass);
                         slug.Energy = plateOut;
 
                         if (partsCrossed >= maxParts)
@@ -946,7 +1063,7 @@ namespace ArmorFragments
                         Deposit(part, energyIn * bundle, e.Point, dir, applyDamage, time, ref result);
                         if (marks)
                             PlateDamageMaps.OnFragment(part, false, e.Point, e.Normal, dir,
-                                                       RayPath.DiameterOf(slug.AreaM2 * 10000f), 0.6f, time);
+                                                       RayPath.DiameterOf(slug.AreaM2 * 10000f), 0.6f, time, slug.Mass);
                         float into = partArmor != null
                             ? PartPhysics.ArmorStopDistance(energyIn, floor, slug.AreaM2, armorMm, chord)
                             : PartPhysics.StopDistance(energyIn, floor, slug.Mass, slug.AreaM2, density, chord);
@@ -959,7 +1076,7 @@ namespace ArmorFragments
                     Deposit(part, (energyIn - energyOut) * bundle, e.Point, dir, applyDamage, time, ref result);
                     if (marks)
                         PlateDamageMaps.OnFragment(part, true, e.Point, e.Normal, dir,
-                                                   RayPath.DiameterOf(slug.AreaM2 * 10000f), 0.6f, time);
+                                                   RayPath.DiameterOf(slug.AreaM2 * 10000f), 0.6f, time, slug.Mass);
                     slug.Energy = energyOut;
 
                     // Inside the part the speed goes from what it was to what it becomes.
@@ -1008,6 +1125,8 @@ namespace ArmorFragments
             if (!VehicleRules.TakesModDamage(part, tags)) return;
 
             float damage = joules / 1000f * ArmorFragmentsPlugin.DamagePerKiloJoule.Value;
+            // Burning uranium debris burns the crew it reaches as well as cutting them.
+            if (incendiary && Crew.IsCrew(part)) damage *= IncendiaryCrewFactor;
 
             if (applyDamage) Accumulate(part, damage, point, dir);
             result.Damage += damage;   // counted even when not applied: "would-be" damage
@@ -1046,6 +1165,13 @@ namespace ArmorFragments
             Flush();
         }
 
+        // A uranium core's hit: its own pieces and the plate's spall carry burning uranium (it ignites in air when it breaks up). It harms
+        // crew IncendiaryCrewFactor times what the energy alone would, and an ammo rack counts its energy IncendiaryCookOffFactor times
+        // toward setting the propellant off (AmmoRacks.OnDamaged).
+        private static bool incendiary;
+        public const float IncendiaryCrewFactor = 1.5f;
+        public const float IncendiaryCookOffFactor = 3f;
+
         private static bool depositingShell;   // true while DepositCrossings lays down the shell's own path
         private static float shellEnergyIn;    // J the shell carries into the part being deposited
         private static float shellRadius;      // m: half the shell's caliber
@@ -1054,7 +1180,7 @@ namespace ArmorFragments
         {
             // An ammo rack judges each piece's path against its rounds before the pieces are summed up.
             AmmoRacks.NotePiece(part, damage, point, dir, depositingShell,
-                                depositingShell ? shellEnergyIn : 0f, depositingShell ? shellRadius : 0f);
+                                depositingShell ? shellEnergyIn : 0f, depositingShell ? shellRadius : 0f, incendiary);
 
             if (batchDepth <= 0)
             {

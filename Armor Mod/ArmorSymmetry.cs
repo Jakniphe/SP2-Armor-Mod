@@ -117,6 +117,8 @@ namespace ArmorFragments
                         ShellQuality = tags.Cannon.ShellQuality,
                         ShellType = tags.Cannon.ShellType,
                         Era = tags.Cannon.Era,
+                        CorePercent = tags.Cannon.CorePercent,
+                        CoreMaterial = tags.Cannon.CoreMaterial,
                         LengthCalibers = tags.Cannon.LengthCalibers,
                         ApCap = tags.Cannon.ApCap,
                         Windshield = tags.Cannon.Windshield,
