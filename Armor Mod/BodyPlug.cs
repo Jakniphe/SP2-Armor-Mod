@@ -13,8 +13,8 @@ namespace ArmorFragments
     //    tensile strength, which is 3.45 MPa x its Brinell hardness (the usual Brinell relation).
     //  - Has it the energy? Recht & Ipson's plugging model (1963): the round (m) and the plug (mp, the ellipse's area x T of steel) move off
     //    together, and the energy that inelastic meeting takes, 1/2 m v^2 x mp / (m + mp), must pay the work of shearing the plug out,
-    //    W = 1/2 x tau x C x T^2. So its limit speed is v_bl^2 = 2 W (m + mp) / (m mp), and above it the round leaves at
-    //        v_r = m / (m + mp) x sqrt(v^2 - v_bl^2).
+    //    W = 1/2 x tau x C x T^2. So its limit speed is v_bl^2 = 2 W (m + mp) / (m mp). What it leaves with follows the same residual
+    //    law as every shell (EnergyModel.ResidualShare, Lambert): v_r = a (v^p - v_bl^p)^(1/p), a = m / (m + mp / 3).
     //  Both hold only while the plate is thinner than the round is wide (plugging is how thin plates fail); a thicker plate meets the core.
     //  The plug flies on ahead of the round (FragmentSpawner). Full-caliber steel shells don't use this: a pointed or capped nose mostly
     //  pushes a thin plate aside and petals it, which the slope rule and its overmatch cover.
@@ -56,7 +56,10 @@ namespace ArmorFragments
             float limit2 = 2f * work * (m + plug) / (m * plug);
             r.LimitSpeed = Mathf.Sqrt(limit2);
             r.Plugged = thicknessMm <= r.MostMm && v * v > limit2;
-            r.ResidualSpeed = r.Plugged ? m / (m + plug) * Mathf.Sqrt(v * v - limit2) : 0f;
+            float energy = 0.5f * m * v * v;
+            r.ResidualSpeed = r.Plugged
+                ? v * Mathf.Sqrt(EnergyModel.ResidualShare(energy, energy * limit2 / Mathf.Max(v * v, 1e-6f), m, caliberMm, thicknessMm, angleDegrees))
+                : 0f;
             return r;
         }
     }
