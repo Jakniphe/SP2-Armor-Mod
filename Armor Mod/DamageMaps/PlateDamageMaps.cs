@@ -519,7 +519,8 @@ namespace ArmorFragments
             // only light fragments touched is left as the game draws it (setting it up for a pit gives it a tile and switches it to the Lit
             // material, and the atlas would fill up with plates nobody could tell had been hit). A heavy piece (HeavyPieceKg) leaves a dent you
             // can see, so it marks a plate of its own; a shot has only a few of them.
-            if (massKg < HeavyPieceKg && !AlreadyMarked(part)) return;
+            // A piece that went through leaves its small hole whatever the plate (holes are few: one per piece that got through).
+            if (!passed && massKg < HeavyPieceKg && !AlreadyMarked(part)) return;
             PlateInfo info = InfoOf(part);
             if (info == null) return;
 
@@ -571,6 +572,15 @@ namespace ArmorFragments
                     AddHole(state, impact.Axis, !impact.Front, impact.U + dir.x * lateral, impact.V + dir.y * lateral, caliber * 0.5f * 1.15f);
                     break;
                 }
+
+                case DamageKind.BlastHole:
+                    AddHole(state, impact.Axis, impact.Front, impact.U, impact.V, caliber * 0.5f);
+                    AddHole(state, impact.Axis, !impact.Front, impact.U, impact.V, caliber * 0.6f);
+                    break;
+
+                case DamageKind.Scab:   // a fifth of the plate torn off its back
+                    AddDent(state, impact.Axis, impact.U, impact.V, caliber * 0.75f, impact.Thickness * 0.2f);
+                    break;
             }
         }
 

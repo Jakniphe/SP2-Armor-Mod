@@ -392,19 +392,49 @@ namespace ArmorFragments
             legendText.normal.textColor = Color.white;
 
             int rows = Mathf.Min(Legend.Count, MaxRows);
-            GUI.color = new Color(0.12f, 0.14f, 0.17f, 0.85f);
-            GUI.DrawTexture(new Rect(x, y, width, rows * row + 4f * scale), Texture2D.whiteTexture);
-            for (int r = 0; r < rows; r++)
+            BehindShellPanel(new Rect(x, y, width, rows * row + 4f * scale), (bx, by) =>
             {
-                int i = rows == Legend.Count ? r : Mathf.RoundToInt(r * (Legend.Count - 1) / (float)(rows - 1));
-                float top = y + 2f * scale + r * row;
-                GUI.color = LegendColors[i];
-                GUI.DrawTexture(new Rect(x + 2f * scale, top, swatch, row - 1f), Texture2D.whiteTexture);
+                GUI.color = new Color(0.12f, 0.14f, 0.17f, 0.85f);
+                GUI.DrawTexture(new Rect(bx, by, width, rows * row + 4f * scale), Texture2D.whiteTexture);
+                for (int r = 0; r < rows; r++)
+                {
+                    int i = rows == Legend.Count ? r : Mathf.RoundToInt(r * (Legend.Count - 1) / (float)(rows - 1));
+                    float top = by + 2f * scale + r * row;
+                    GUI.color = LegendColors[i];
+                    GUI.DrawTexture(new Rect(bx + 2f * scale, top, swatch, row - 1f), Texture2D.whiteTexture);
+                    GUI.color = Color.white;
+                    GUI.Label(new Rect(bx + swatch + 8f * scale, top, width - swatch - 8f * scale, row),
+                        Legend[i].ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " mm", legendText);
+                }
                 GUI.color = Color.white;
-                GUI.Label(new Rect(x + swatch + 8f * scale, top, width - swatch - 8f * scale, row),
-                    Legend[i].ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " mm", legendText);
+            });
+        }
+
+        // Draws a box (draw(x, y): its top left corner) as if under the Shell panel: the GUI draws over all the UI, so the box is drawn only
+        // in the strips of it the panel does not cover (each clipped, the box drawn in each at its place).
+        private static void BehindShellPanel(Rect box, Action<float, float> draw)
+        {
+            Rect panel;
+            if (!ArmorFragments.UI.ShellPanel.GuiRect(out panel) || !panel.Overlaps(box))
+            {
+                draw(box.x, box.y);
+                return;
             }
-            GUI.color = Color.white;
+            float midLeft = Mathf.Max(box.xMin, panel.xMin), midRight = Mathf.Min(box.xMax, panel.xMax);
+            Rect[] strips =
+            {
+                Rect.MinMaxRect(box.xMin, box.yMin, Mathf.Min(box.xMax, panel.xMin), box.yMax),   // left of the panel
+                Rect.MinMaxRect(Mathf.Max(box.xMin, panel.xMax), box.yMin, box.xMax, box.yMax),   // right of it
+                Rect.MinMaxRect(midLeft, box.yMin, midRight, Mathf.Min(box.yMax, panel.yMin)),     // above it
+                Rect.MinMaxRect(midLeft, Mathf.Max(box.yMin, panel.yMax), midRight, box.yMax),     // below it
+            };
+            foreach (Rect strip in strips)
+            {
+                if (strip.width < 0.5f || strip.height < 0.5f) continue;
+                GUI.BeginClip(strip);
+                draw(box.x - strip.x, box.y - strip.y);
+                GUI.EndClip();
+            }
         }
 
 
@@ -549,21 +579,24 @@ namespace ArmorFragments
             if (x + width > Screen.width) x = hoverAt.x - 18f * scale - width;    // kept on the screen
             if (y + height > Screen.height) y = hoverAt.y - 18f * scale - height;
 
-            GUI.color = new Color(0.12f, 0.14f, 0.17f, 0.92f);
-            GUI.DrawTexture(new Rect(x, y, width, height), Texture2D.whiteTexture);
-            GUI.color = Color.white;
-            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
-            float top = y + pad, inner = width - 2f * pad;
-            GUI.Label(new Rect(x + pad, top, inner, line), "Effective armor", hoverTitle);
-            top += line;
-            string effective = float.IsInfinity(hoverEffective) || hoverEffective > 9999f ? "grazing" : hoverEffective.ToString("0.0", inv) + " mm";
-            GUI.Label(new Rect(x + pad, top, inner, big), effective, hoverBig);
-            top += big;
-            GUI.Label(new Rect(x + pad, top, inner, line), "Angle", hoverRow);
-            GUI.Label(new Rect(x + pad, top, inner, line), hoverAngle.ToString("0.0", inv) + " deg", hoverValue);
-            top += line;
-            GUI.Label(new Rect(x + pad, top, inner, line), "Armor", hoverRow);
-            GUI.Label(new Rect(x + pad, top, inner, line), hoverMm.ToString("0", inv) + " mm", hoverValue);
+            BehindShellPanel(new Rect(x, y, width, height), (bx, by) =>
+            {
+                GUI.color = new Color(0.12f, 0.14f, 0.17f, 0.92f);
+                GUI.DrawTexture(new Rect(bx, by, width, height), Texture2D.whiteTexture);
+                GUI.color = Color.white;
+                System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+                float top = by + pad, inner = width - 2f * pad;
+                GUI.Label(new Rect(bx + pad, top, inner, line), "Effective armor", hoverTitle);
+                top += line;
+                string effective = float.IsInfinity(hoverEffective) || hoverEffective > 9999f ? "grazing" : hoverEffective.ToString("0.0", inv) + " mm";
+                GUI.Label(new Rect(bx + pad, top, inner, big), effective, hoverBig);
+                top += big;
+                GUI.Label(new Rect(bx + pad, top, inner, line), "Angle", hoverRow);
+                GUI.Label(new Rect(bx + pad, top, inner, line), hoverAngle.ToString("0.0", inv) + " deg", hoverValue);
+                top += line;
+                GUI.Label(new Rect(bx + pad, top, inner, line), "Armor", hoverRow);
+                GUI.Label(new Rect(bx + pad, top, inner, line), hoverMm.ToString("0", inv) + " mm", hoverValue);
+            });
         }
 
         private static void Draw()
