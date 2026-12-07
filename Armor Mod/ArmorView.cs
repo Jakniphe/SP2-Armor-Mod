@@ -386,6 +386,9 @@ namespace ArmorFragments
             float x = 12f * scale, y = 90f * scale;
             float menuRight = OpenMenuRight();   // a menu open on the left: the legend moves out beside it
             if (menuRight > 0f) x = Mathf.Max(x, menuRight + 12f * scale);
+            Rect shellPanel;   // and out past the Shell panel beside it
+            if (ArmorFragments.UI.ShellPanel.GuiRect(out shellPanel) && shellPanel.xMin < x + width && shellPanel.yMax > y)
+                x = Mathf.Max(x, shellPanel.xMax + 12f * scale);
             if (legendText == null)
                 legendText = new GUIStyle(GUI.skin.label);
             legendText.fontSize = Mathf.RoundToInt(14f * scale);
