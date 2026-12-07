@@ -178,7 +178,6 @@ namespace ArmorFragments
         internal static ConfigEntry<float> CookOffTNTEfficiency;
         internal static ConfigEntry<float> CookOffWreckKPa;
         internal static ConfigEntry<float> CookOffDamageKPa;
-        internal static ConfigEntry<float> CookOffArmorHalvingMm;
         internal static ConfigEntry<float> BlastStrength;
         internal static ConfigEntry<string> BlastType;
         internal static ConfigEntry<float> MaxBlastLb;
@@ -833,7 +832,7 @@ namespace ArmorFragments
                     new AcceptableValueRange<int>(1, 20)));
             FragmentArmorFactor = Config.Bind("Energy", "FragmentArmorFactor", 1f,
                 new ConfigDescription(
-                    "A fragment that meets armor pays what a shell would (ArmorResistance x thickness x its own cross-section) " +
+                    "Fragments go through armor by de Marre, as a ragged piece of steel of their mass and width (PartPhysics.FragmentLimitMm); the plate counts as its thickness " +
                     "times this. Above 1 armor stops fragments sooner; below 1 they get through more easily.",
                     new AcceptableValueRange<float>(0.05f, 20f)));
             DefaultShellBrittleness = Config.Bind("Energy", "DefaultShellBrittleness", 50f,
@@ -969,20 +968,14 @@ namespace ArmorFragments
                     new AcceptableValueRange<float>(0.1f, 100f)));
             CookOffWreckKPa = Config.Bind("AmmoRacks", "CookOffWreckKPa", 1000f,
                 new ConfigDescription(
-                    "Blast overpressure (kPa) that wrecks a damage module or rack (its whole health; twice that at most, " +
+                    "Blast overpressure (kPa) of a cook-off or an explosive shell that wrecks a damage module or rack (its whole health; twice that at most, " +
                     "closer in). 1000 kPa = 145 psi.",
                     new AcceptableValueRange<float>(10f, 100000f)));
             CookOffDamageKPa = Config.Bind("AmmoRacks", "CookOffDamageKPa", 200f,
                 new ConfigDescription(
-                    "Blast overpressure (kPa) below which the cook-off does no damage; between this and CookOffWreckKPa the " +
+                    "Blast overpressure (kPa) below which a cook-off or an explosive shell does no damage; between this and CookOffWreckKPa the " +
                     "damage grows with the log of the pressure. 200 kPa = 29 psi.",
                     new AcceptableValueRange<float>(1f, 100000f)));
-            CookOffArmorHalvingMm = Config.Bind("AmmoRacks", "CookOffArmorHalvingMm", 10f,
-                new ConfigDescription(
-                    "Armor between a cook-off and a part shields it: every this many mm of effective armor on the line " +
-                    "(thickness / cos of the angle) halves the blast's pressure. At 10: a 20 mm plate leaves a quarter, " +
-                    "64 mm about 1%.",
-                    new AcceptableValueRange<float>(0.1f, 1000f)));
             BlastStrength = Config.Bind("AmmoRacks", "BlastStrength", 1f,
                 new ConfigDescription(
                     "Multiplies each round's explosive equivalent (at 1: a 50 mm round at 835 m/s is about 0.58 lb, so " +
@@ -1028,7 +1021,7 @@ namespace ArmorFragments
                 SimpleFragmentArea, MaxPartsPerFragment, SpreadBaseAngle, AxisTilt, SpreadAnisotropy,
                 MaxDeflection, MaxPlates, MaxRicochets, ArmorRicochetAngle, ArmorRicochetMultiplier,                FragmentRicochetAngle, FragmentRicochetMultiplier,
                 AmmoRacksEnabled, CaseDiameterRatio, CaseLitresPerMJ, RoundSpacingPercent,
-                CookOffEnergyKJ, CookOffDirectHit, CookOffBurnSeconds, CookOffTNTEfficiency, CookOffWreckKPa, CookOffDamageKPa, CookOffArmorHalvingMm,
+                CookOffEnergyKJ, CookOffDirectHit, CookOffBurnSeconds, CookOffTNTEfficiency, CookOffWreckKPa, CookOffDamageKPa,
                 BlastStrength, BlastType, MaxBlastLb, BlastVisualPercent,
                 CrewEnabled, CrewSwitchSeconds);
 

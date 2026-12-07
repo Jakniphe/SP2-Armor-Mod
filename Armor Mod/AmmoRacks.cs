@@ -1339,19 +1339,29 @@ namespace ArmorFragments
             return false;
         }
 
-        // The cook-off's blast, by real blast physics (a cook-off is an inefficient detonation):
-        //  - Charge: W = the propellant's TNT equivalent (the rack's pounds, in kg) x CookOffTNTEfficiency (25%).
+        // A blast's pressure damage (PressureDamage), by real blast physics; used by a cook-off (below) and by every explosive shell's burst:
         //  - Hopkinson-Cranz scaling: what a blast does depends on the scaled distance Z = R / W^(1/3) (m/kg^1/3),
-        //    so the reach grows with the cube root of the rounds left, not in proportion.
+        //    so the reach grows with the cube root of the charge, not in proportion.
         //  - Peak overpressure (Mills' fit for a free-air blast): P = 1772/Z^3 - 114/Z^2 + 108/Z kPa.
-        //  - Damage: none below CookOffDamageKPa (200 kPa), the part's whole health at CookOffWreckKPa (1000 kPa:
-        //    wrecked), up to twice it closer in; in between it grows with ln(P), as damage does with pressure.
+        //  - Damage: none below CookOffDamageKPa (200 kPa: where lung injury begins in people, 207-276 kPa), the part's whole health
+        //    at CookOffWreckKPa (1000 kPa: well past the 50% severe-lung-injury level, 552 kPa), up to twice it closer in; in between
+        //    it grows with ln(P), as damage does with pressure.
         //  - R is the distance to the part's nearest surface (its colliders), not its center.
+        //  - A 75 mm HE shell's 0.7 kg wrecks within 1.1 m and damages out to 1.9 m; a 152 mm shell's 6 kg within 2.2 m, out to 3.9 m.
+        //  - Armor in the way (ArmorShield): the blast does not leak through steel (air and steel differ so much in acoustic impedance
+        //    that only a few millionths of the pressure would cross). What reaches the far side is the plate itself being kicked: the
+        //    blast's impulse at the plate (ContactBlast.Impulse) sets it moving at v = i cos / (its mass per area: all the plates on the
+        //    line together), and its back face drives a shock into the air behind like a piston (ContactBlast.PistonKPa). That shock
+        //    comes from the patch the blast loads (radius: the distance to the plate plus the charge's radius) and, further behind the
+        //    plate than that, spreads and falls as patch / distance, as sound from a small source does. The part gets the smaller of
+        //    that and the free-air pressure. A plate this blast has blown through or torn open, or a hole already in it
+        //    on the line, shields nothing: the blast goes in through it.
+        // A cook-off is an inefficient detonation: W = the propellant's TNT equivalent (the rack's pounds, in kg) x CookOffTNTEfficiency (25%).
         // Example at 25%: 96 lb (42 rounds of 100 mm) is 10.9 kg of TNT: wrecks within 2.7 m, damages out to 4.8 m.
         // It is the cook-off's only damage (the bang is just for show: AmmoRackBlastPatch), measured from the rack
         // (racks going up together: their center) for every vehicle, its own and the others around, by the same
         // rules (armor never; armored vehicles in modules and racks; others in every part). Armor in the way
-        // shields, the burning vehicle's own hull included. A remote player's vehicle is damaged over the
+        // shields (as above), the burning vehicle's own hull included. A remote player's vehicle is damaged over the
         // network, as fragments are. Racks hit this way roll their own chance (chain).
         private static void WreckInsides(List<Rack> racks, Vector3 center, float pounds, int? attacker)
         {
@@ -1362,37 +1372,62 @@ namespace ArmorFragments
 
             float tntKg = pounds * 0.4536f * Mathf.Clamp(ArmorFragmentsPlugin.CookOffTNTEfficiency.Value, 0f, 100f) / 100f;
             if (tntKg <= 0f) return;
+            BlastResult r = PressureDamage(center, tntKg, exploding, aircraft, attacker);
+            ArmorFragmentsPlugin.Log.LogInfo("Cook-off blast: " + Fmt(pounds, "F0") + " lb at " +
+                Fmt(ArmorFragmentsPlugin.CookOffTNTEfficiency.Value, "F0") + "% = " + Fmt(tntKg, "F1") + " kg of TNT, from the rack" +
+                (racks.Count > 1 ? "s" : "") + "; " + r.Describe("module(s) / rack(s) of this vehicle"));
+        }
+
+        public struct BlastResult
+        {
+            public float WreckWithin, Reach;   // m
+            public int Own, Others, OtherVehicles, Shielded;
+
+            public string Describe(string ownParts)
+            {
+                return "wrecks within " + Fmt(WreckWithin, "F1") + " m, damages out to " + Fmt(Reach, "F1") + " m; damaged " + Own + " " +
+                       ownParts + ", " + Others + " part(s) of " + OtherVehicles + " other vehicle(s)" +
+                       (Shielded > 0 ? "; " + Shielded + " part(s) in range saved by armor in the way" : "");
+            }
+        }
+
+        // The blast's pressure damage (above) from a charge of 'tntKg' of TNT at 'center', on every part in reach but 'exclude'. Parts of 'own'
+        // are counted apart from those of other vehicles; 'breached': plates this blast has opened. Used by a cook-off and by an explosive
+        // shell's burst (FragmentSpawner).
+        public static BlastResult PressureDamage(Vector3 center, float tntKg, HashSet<PartScript> exclude, AircraftScript own, int? attacker,
+                                                 HashSet<PartScript> breached = null)
+        {
+            BlastResult result = new BlastResult();
+            if (tntKg <= 0f) return result;
             float cubeRoot = Mathf.Pow(tntKg, 1f / 3f);
             float onsetKPa = Mathf.Max(ArmorFragmentsPlugin.CookOffDamageKPa.Value, 1f);
             float wreckKPa = Mathf.Max(ArmorFragmentsPlugin.CookOffWreckKPa.Value, onsetKPa * 1.01f);
             float reach = ScaledDistanceAt(onsetKPa) * cubeRoot;       // m: no damage beyond
             float wreckWithin = ScaledDistanceAt(wreckKPa) * cubeRoot;  // m: for the log
+            result.Reach = reach;
+            result.WreckWithin = wreckWithin;
 
-            // Every part around the rack, of any vehicle, at its nearest surface.
+            // Every part around the blast, of any vehicle, at its nearest surface.
             Dictionary<PartScript, Vector3> nearest = new Dictionary<PartScript, Vector3>();
-            Collect(nearest, center, reach, exploding);
+            Collect(nearest, center, reach, exclude);
 
-            int inside = 0, outside = 0, shielded = 0;
-            float halvingMm = Mathf.Max(ArmorFragmentsPlugin.CookOffArmorHalvingMm.Value, 0.1f);
             HashSet<AircraftScript> others = new HashSet<AircraftScript>();
             foreach (KeyValuePair<PartScript, Vector3> pair in nearest)
             {
                 PartScript part = pair.Key;
                 if (part == null || part.Part == null) continue;
-                bool own = part.Aircraft == aircraft;
                 if (!VehicleRules.TakesModDamage(part, TagCodec.Parse(part.Part.Name))) continue;
 
                 float distance = Vector3.Distance(pair.Value, center);
                 if (distance >= reach) continue;
 
-                // Armor in the way shields in proportion to how much of it there is: every
-                // CookOffArmorHalvingMm of effective thickness halves the pressure.
                 float pressure = Overpressure(Mathf.Max(distance, 0.05f) / cubeRoot);
-                float armorMm = ArmorBetween(center, pair.Value, part);
-                if (armorMm > 0f) pressure *= Mathf.Pow(0.5f, armorMm / halvingMm);
+                float behind;
+                bool shielded = ArmorShield(center, pair.Value, part, tntKg, breached, out behind);
+                if (shielded) pressure = Mathf.Min(pressure, behind);
                 if (pressure <= onsetKPa)
                 {
-                    if (armorMm > 0f) shielded++;
+                    if (shielded) result.Shielded++;
                     continue;
                 }
                 float share = Mathf.Log(pressure / onsetKPa) / Mathf.Log(wreckKPa / onsetKPa);   // 0 at onset, 1 = wrecked
@@ -1403,53 +1438,63 @@ namespace ArmorFragments
                 Vector3 direction = away.sqrMagnitude > 1e-6f ? away.normalized : Vector3.up;
                 if (ApplyBlastDamage(part, damage, pair.Value, direction, attacker))
                 {
-                    if (own) inside++;
+                    if (part.Aircraft == own) result.Own++;
                     else
                     {
-                        outside++;
+                        result.Others++;
                         if (part.Aircraft != null) others.Add(part.Aircraft);
                     }
                 }
             }
-            ArmorFragmentsPlugin.Log.LogInfo("Cook-off blast: " + Fmt(pounds, "F0") + " lb at " +
-                Fmt(ArmorFragmentsPlugin.CookOffTNTEfficiency.Value, "F0") + "% = " + Fmt(tntKg, "F1") + " kg of TNT, from the rack" +
-                (racks.Count > 1 ? "s" : "") + "; wrecks within " + Fmt(wreckWithin, "F1") + " m, damages out to " +
-                Fmt(reach, "F1") + " m; damaged " + inside + " module(s) / rack(s) of this vehicle, " + outside +
-                " part(s) of " + others.Count + " other vehicle(s)" +
-                (shielded > 0 ? "; " + shielded + " part(s) in range saved by armor in the way" : ""));
+            result.OtherVehicles = others.Count;
+            return result;
         }
 
-        // Effective armor (mm) on the straight line from the blast to a part: each whole-block [ARM] part crossed
-        // counts its thickness / cos(angle), as for shells (the angle limited to ~78 deg), and so does each armored
-        // face of a per-face block the line gets in or out through.
+        // The armor on the straight line from the blast to a part (whole-block [ARM] parts and the armored faces of per-face blocks), and
+        // the pressure the plates' back face drives into the air behind them (see above). False when nothing on the line shields.
         private static readonly List<RayEvent> BetweenEvents = new List<RayEvent>();
+        private const float SteelDensity = 7850f;
 
-        private static float ArmorBetween(Vector3 from, Vector3 to, PartScript target)
+        private static bool ArmorShield(Vector3 from, Vector3 to, PartScript target, float tntKg, HashSet<PartScript> breached, out float behindKPa)
         {
+            behindKPa = 0f;
             Vector3 line = to - from;
             float distance = line.magnitude;
-            if (distance < 0.01f) return 0f;
+            if (distance < 0.01f) return false;
             Vector3 direction = line / distance;
 
-            float total = 0f;
+            float areal = 0f, first = 0f, cos = 1f, last = 0f;
             foreach (RayEvent e in RayEvents.Gather(from, direction, distance, target, null, BetweenEvents))
             {
                 if (e.Part == null || e.Armor == null || e.Open) continue;
-                float cos = Mathf.Abs(Vector3.Dot(e.Normal, direction));
-                total += (e.Face ? e.Mm : e.Armor.Thickness) / Mathf.Max(cos, 0.2f);
+                if (breached != null && breached.Contains(e.Part)) continue;
+                if (PlateDamageMaps.InHole(e.Part, e.Point, e.Normal)) continue;
+                if (areal <= 0f)
+                {
+                    first = e.Distance;
+                    cos = Mathf.Abs(Vector3.Dot(e.Normal, direction));
+                }
+                float mm = e.Face ? e.Mm : e.Armor.Thickness;
+                areal += SteelDensity * mm * 0.001f;
+                last = e.Distance + mm * 0.001f / Mathf.Max(cos, 0.2f);
             }
-            return total;
+            if (areal <= 0f) return false;
+            float speed = ContactBlast.Impulse(tntKg, first) * cos / areal;
+            float patch = first + ContactBlast.ChargeRadius(tntKg);   // the radius of plate the blast loads
+            float behind = Mathf.Max(distance - last, 0.01f);
+            behindKPa = ContactBlast.PistonKPa(speed) * Mathf.Min(1f, patch / behind);
+            return true;
         }
 
         // Parts of any vehicle with a collider within 'radius' of 'from', except the exploding racks.
-        private static void Collect(Dictionary<PartScript, Vector3> nearest, Vector3 from, float radius, HashSet<PartScript> exploding)
+        private static void Collect(Dictionary<PartScript, Vector3> nearest, Vector3 from, float radius, HashSet<PartScript> exclude)
         {
             foreach (Collider collider in Physics.OverlapSphere(from, radius, ~0, QueryTriggerInteraction.Ignore))
             {
                 if (collider == null) continue;
                 if (collider.GetComponentInParent<CannonProjectileScript>() != null) continue;   // a shell in flight
                 PartScript part = collider.GetComponentInParent<PartScript>();
-                if (part == null || exploding.Contains(part)) continue;
+                if (part == null || (exclude != null && exclude.Contains(part))) continue;
 
                 MeshCollider mesh = collider as MeshCollider;
                 Vector3 point = mesh != null && !mesh.convex ? collider.bounds.ClosestPoint(from) : collider.ClosestPoint(from);
@@ -1476,7 +1521,7 @@ namespace ArmorFragments
             }
             catch (Exception e)
             {
-                ArmorFragmentsPlugin.Log.LogWarning("Ammo rack blast damage failed on '" + part.Part.Name + "': " + e.Message);
+                ArmorFragmentsPlugin.Log.LogWarning("Blast damage failed on '" + part.Part.Name + "': " + e.Message);
                 return false;
             }
         }

@@ -119,27 +119,43 @@ namespace ArmorFragments
                 : energy * Mathf.Exp(-Mathf.Min(k, 80f));
         }
 
-        // Energy a fragment has left after crossing 'thicknessMm' of armor. It pays what a shell of the same
-        // cross-section would (ArmorResistance: joules per mm of thickness per cm2), times the fragment factor,
-        // so the armor that holds a shell back holds a fragment back in proportion to its size.
-        public static float EnergyAfterArmor(float energy, float areaM2, float thicknessMm)
+        // Fragments go through armor by de Marre, as shells do (EnergyModel.DeMarrePenetrationMm): a piece of steel of its mass and of the width
+        // its cross-section gives, with the constant raised by FragmentFit (a ragged chunk, not a shaped nose) and, past FragmentFlattenSpeed,
+        // by the square root of how much faster it strikes (the piece flattens on the plate and spends itself spreading). Fitted to fragment
+        // penetration of rolled armor: 1 g at 2 km/s about 6 mm, 10 g at 1 km/s about 9 mm, 20 g at 2 km/s about 20 mm.
+        // The plate takes (thickness / limit)^1.4 of its energy, as from a shell; at the limit or beyond it stops. FragmentArmorFactor
+        // scales the thickness it meets.
+        private const float FragmentFit = 1.03f;
+        private const float FragmentFlattenSpeed = 1000f;
+
+        public static float FragmentLimitMm(float massKg, float speed, float areaM2)
         {
-            return Mathf.Max(0f, energy - ArmorCost(areaM2, thicknessMm));
+            float v = Mathf.Max(speed, 0f);
+            float k = FragmentFit * Mathf.Sqrt(Mathf.Max(v / FragmentFlattenSpeed, 1f));
+            float diameterMm = Mathf.Sqrt(4f * Mathf.Max(areaM2, 1e-8f) / Mathf.PI) * 1000f;
+            return EnergyModel.DeMarrePenetrationMm(massKg, v, diameterMm, k);
         }
 
-        // How far into the chord a fragment gets in armor before its energy drops to 'floor' (it stops there):
-        // the price is paid evenly along the thickness.
-        public static float ArmorStopDistance(float energy, float floor, float areaM2, float thicknessMm, float chord)
+        // Energy a fragment has left after crossing 'thicknessMm' of armor.
+        public static float EnergyAfterArmor(float energy, float massKg, float areaM2, float thicknessMm)
         {
-            float cost = ArmorCost(areaM2, thicknessMm);
-            if (cost <= 0f) return chord;
-            return Mathf.Clamp01((energy - floor) / cost) * chord;
+            float limit = FragmentLimitMm(massKg, SpeedOf(energy, massKg), areaM2);
+            float t = Mathf.Max(thicknessMm, 0f) * ArmorFragmentsPlugin.FragmentArmorFactor.Value;
+            if (t >= limit) return 0f;
+            return energy * (1f - Mathf.Pow(t / Mathf.Max(limit, 0.001f), 1.4f));
         }
 
-        private static float ArmorCost(float areaM2, float thicknessMm)
+        // How far into the chord a fragment gets in armor before it stops: as far as its limit reaches into the thickness.
+        public static float ArmorStopDistance(float energy, float massKg, float areaM2, float thicknessMm, float chord)
         {
-            return ArmorFragmentsPlugin.ArmorResistance.Value * ArmorFragmentsPlugin.FragmentArmorFactor.Value *
-                   Mathf.Max(thicknessMm, 0f) * (areaM2 * 10000f);
+            float t = Mathf.Max(thicknessMm, 0f) * ArmorFragmentsPlugin.FragmentArmorFactor.Value;
+            if (t <= 0f) return chord;
+            return Mathf.Clamp01(FragmentLimitMm(massKg, SpeedOf(energy, massKg), areaM2) / t) * chord;
+        }
+
+        private static float SpeedOf(float energy, float massKg)
+        {
+            return Mathf.Sqrt(2f * Mathf.Max(energy, 0f) / Mathf.Max(massKg, 1e-6f));
         }
 
         // How far into the chord the piece gets before its energy drops to 'floor' (it stops there).

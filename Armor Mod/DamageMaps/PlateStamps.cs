@@ -13,6 +13,9 @@ namespace ArmorFragments
         SmallHole,   // a fragment went through
         Burst,       // a high-explosive shell went off on the plate: a wide, shallow dish
         Flex,        // a heavy blow somewhere nearby bent this plate a little: a broad, shallow dish (Caliber = its radius, Depth = how deep)
+        BlastHole,   // a charge blew the plate through: a ragged, torn hole (Caliber = its width), scorched in front, petals bent out behind
+        Scab,        // a charge's shock tore metal off the plate's back: a rough crater in front, a torn-out patch behind (Caliber = the shell's)
+        BlastBulge,  // a charge's shock bulged the plate's back: a rough crater in front, an uneven bulge behind
     }
 
     // What one stamp needs, in plate coordinates (meters).
@@ -246,6 +249,34 @@ namespace ArmorFragments
                     Bowl(cpu, cpu.Get(entry), impact.U, impact.V, radius, caliber * (0.15f + 0.35f * strength), 1f, dir, 0.3f);
                     break;
                 }
+                case DamageKind.BlastHole:
+                {
+                    // Blown through: a rough dish around a torn hole in front, the hole bigger and more ragged behind, its petals pushed out.
+                    float hole = Mathf.Max(caliber * 0.5f, minPixel);
+                    RaggedBowl(cpu, cpu.Get(entry), impact.U, impact.V, hole * 1.9f, Mathf.Min(caliber * 0.12f, impact.Thickness * 0.5f), 0.45f, impact.Seed);
+                    Hole(cpu, cpu.Get(entry), impact.U, impact.V, hole, 1f, dir, 0.45f, impact.Seed);
+                    Hole(cpu, cpu.Get(exit), impact.U, impact.V, hole * 1.2f, 1f, dir, 0.6f, impact.Seed + 1);
+                    Bulge(cpu, cpu.Get(exit), impact.U, impact.V, hole * 2.2f, caliber * (0.08f + 0.10f * strength), impact.Seed + 2);
+                    break;
+                }
+                case DamageKind.Scab:
+                {
+                    // Scabbed: a rough crater in front; behind, a torn-out patch (a ragged hollow as deep as the scab was thick).
+                    float radius = Mathf.Max(caliber * 0.75f, minPixel);
+                    RaggedBowl(cpu, cpu.Get(entry), impact.U, impact.V, radius * 1.3f, Mathf.Min(caliber * (0.04f + 0.06f * strength), impact.Thickness * 0.3f),
+                               0.40f, impact.Seed);
+                    RaggedBowl(cpu, cpu.Get(exit), impact.U, impact.V, radius, impact.Thickness * 0.2f, 0.55f, impact.Seed + 1);
+                    break;
+                }
+                case DamageKind.BlastBulge:
+                {
+                    // Bulged: a rough crater in front, an uneven swelling behind.
+                    float radius = Mathf.Max(caliber * 0.75f, minPixel);
+                    RaggedBowl(cpu, cpu.Get(entry), impact.U, impact.V, radius * 1.3f, Mathf.Min(caliber * (0.03f + 0.04f * strength), impact.Thickness * 0.2f),
+                               0.40f, impact.Seed);
+                    Bulge(cpu, cpu.Get(exit), impact.U, impact.V, radius * 1.4f, Mathf.Min(caliber * (0.02f + 0.06f * strength), impact.Thickness * 0.3f), impact.Seed + 1);
+                    break;
+                }
                 case DamageKind.SmallHole:
                 {
                     float radius = Mathf.Max(caliber * 0.5f, minPixel);
@@ -399,6 +430,19 @@ namespace ArmorFragments
                     break;
                 case DamageKind.Pit:
                     Splash(cpu, cpu.Get(entry), impact.U, impact.V, caliber * 1.0f, 0f, caliber * 1.1f, 1f, impact.Seed);
+                    break;
+                case DamageKind.BlastHole:
+                    // Heavy soot in front and the paint blown off around the hole; behind, scorched torn metal.
+                    Splash(cpu, cpu.Get(entry), impact.U, impact.V, caliber * 2.0f, 0.85f, caliber * 1.6f, 1f, impact.Seed);
+                    Splash(cpu, cpu.Get(exit), impact.U, impact.V, caliber * 1.4f, 0.60f, caliber * 1.4f, 1f, impact.Seed + 1);
+                    break;
+                case DamageKind.Scab:
+                    Splash(cpu, cpu.Get(entry), impact.U, impact.V, caliber * 2.0f, 0.60f + 0.25f * strength, caliber * 1.2f, 0.7f, impact.Seed);
+                    Splash(cpu, cpu.Get(exit), impact.U, impact.V, caliber * 1.0f, 0.15f, caliber * 1.0f, 1f, impact.Seed + 1);   // bright torn steel
+                    break;
+                case DamageKind.BlastBulge:
+                    Splash(cpu, cpu.Get(entry), impact.U, impact.V, caliber * 2.0f, 0.55f + 0.25f * strength, caliber * 1.1f, 0.6f, impact.Seed);
+                    Splash(cpu, cpu.Get(exit), impact.U, impact.V, caliber * 1.2f, 0f, caliber * 0.9f, 0.5f, impact.Seed + 1);     // paint cracked off the bulge
                     break;
                 case DamageKind.SmallHole:
                     Splash(cpu, cpu.Get(entry), impact.U, impact.V, caliber * 1.0f, 0.15f, caliber * 1.3f, 1f, impact.Seed);
@@ -706,6 +750,37 @@ namespace ArmorFragments
                     }
                     float ring = (rho - 1.18f) / 0.16f;
                     h += rim * depth * Mathf.Exp(-ring * ring);
+                    f.Height[y * c.Width + x] += h;
+                }
+            }
+            Dirty(f, x0, y0, x1, y1, false);
+        }
+
+        // A blast crater: a shallow hollow whose edge wanders ('irregular': how far, as a share of the radius) and whose floor is rough.
+        private static void RaggedBowl(PlateCpu c, PlateCpu.Face f, float cu, float cv, float radius, float depth, float irregular, int seed)
+        {
+            float extent = radius * (1f + irregular) * 1.4f;
+            int x0, y0, x1, y1;
+            if (!Region(c, cu, cv, extent, out x0, out y0, out x1, out y1)) return;
+
+            for (int y = y0; y < y1; y++)
+            {
+                for (int x = x0; x < x1; x++)
+                {
+                    float dx = (x + 0.5f - PlateCpu.Border) / c.PxU - cu;
+                    float dy = (y + 0.5f - PlateCpu.Border) / c.PxV - cv;
+                    float edge = radius * (1f + irregular * Noise(Mathf.Atan2(dy, dx), seed));
+                    float rho = Mathf.Sqrt(dx * dx + dy * dy) / Mathf.Max(edge, 1e-5f);
+                    if (rho >= 1.25f) continue;
+                    float h = 0f;
+                    if (rho < 1f)
+                    {
+                        float bowl = 1f - rho * rho;
+                        float rough = 0.75f + 0.5f * ValueNoise(x * 0.35f, y * 0.35f, seed + 3);
+                        h = -depth * bowl * rough;
+                    }
+                    float ring = (rho - 1.08f) / 0.12f;
+                    h += 0.15f * depth * Mathf.Exp(-ring * ring);
                     f.Height[y * c.Width + x] += h;
                 }
             }

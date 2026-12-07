@@ -279,6 +279,29 @@ namespace ArmorFragments.UI
             window.position += worldTo - worldNow;
         }
 
+        // Where the window is on screen, in GUI pixels (y down), while any of it shows (growing and shrinking too): the armor view's
+        // legend and hover readout, drawn with the immediate-mode GUI on top of all the UI, leave this area alone so the window is over them.
+        public static bool GuiRect(out Rect rect)
+        {
+            rect = default(Rect);
+            RectTransform window = Alive && dialog.Panel != null ? dialog.Panel.transform as RectTransform : null;
+            if (window == null || !dialog.Panel.Visible || !window.gameObject.activeInHierarchy) return false;
+            Vector3[] corners = new Vector3[4];
+            window.GetWorldCorners(corners);
+            Canvas canvas = window.GetComponentInParent<Canvas>();
+            Camera camera = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
+            float left = float.MaxValue, right = float.MinValue, low = float.MaxValue, high = float.MinValue;
+            foreach (Vector3 corner in corners)
+            {
+                Vector2 screen = RectTransformUtility.WorldToScreenPoint(camera, corner);
+                left = Mathf.Min(left, screen.x); right = Mathf.Max(right, screen.x);
+                low = Mathf.Min(low, screen.y); high = Mathf.Max(high, screen.y);
+            }
+            if (right - left < 1f || high - low < 1f) return false;
+            rect = Rect.MinMaxRect(left, Screen.height - high, right, Screen.height - low);
+            return true;
+        }
+
         // Screen position of a rect's top right (right = true) or top left corner.
         private static Vector2 Corner(RectTransform rect, bool right)
         {

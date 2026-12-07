@@ -132,8 +132,7 @@ Changed: `FragmentSpawner.cs`, `ShellFlight.cs`, `Net/NetSync.cs`, `PartTags.cs`
     ln(`CookOffWreckKPa` / `CookOffDamageKPa`), 0, 2) (200 and 1000 kPa).
   - Every vehicle from the blast center (`Physics.OverlapSphere`, nearest collider point, projectile colliders and
     the exploding racks skipped). Who takes damage: `VehicleRules.TakesModDamage`.
-  - Shielding: `ArmorBetween` walks the line with `RayEvents.Gather` and sums each armored face's mm (whole-block
-    armor: its `t`, each part once) / max(cos, 0.2); open faces add nothing. The burning vehicle's own armor is included; P x 0.5^(mm / `CookOffArmorHalvingMm` (10)).
+  - Shielding: `ArmorShield` walks the line with `RayEvents.Gather`; the plates on it (not ones this blast opened, nor a hole on the line) are kicked by the blast impulse at the first one, v = i cos / (their mass per area), and their back face drives a piston shock into the air behind (`ContactBlast.PistonKPa`); the part gets the smaller of that and the free-air pressure.
   - Remote vehicles are damaged through `NetworkAircraft.DamagePart`. Racks hit roll their own chance.
 
 ## Vehicle death (`VehicleRules`)
@@ -219,7 +218,7 @@ Changed: `FragmentSpawner.cs`, `ShellFlight.cs`, `Net/NetSync.cs`, `PartTags.cs`
 ## Settings
 `[AmmoRacks]` (host): `Enabled` true, `CaseDiameterRatio` 1.3, `CaseLitresPerMJ` 2, `RoundSpacingPercent` 10,
 `CookOffEnergyKJ` 100, `CookOffDirectHit` 50, `CookOffBurnSeconds` 10, `CookOffTNTEfficiency` 25,
-`CookOffWreckKPa` 1000, `CookOffDamageKPa` 200, `CookOffArmorHalvingMm` 10, `BlastStrength` 1, `MaxBlastLb` 120,
+`CookOffWreckKPa` 1000, `CookOffDamageKPa` 200, `BlastStrength` 1, `MaxBlastLb` 120,
 `BlastVisualPercent` 75, `BlastType` BombExplosion. Local: `ShowInDesigner` true, `DebugDumpShape` false.
 `[Fragments]` (host): `GameDamageExplosions` false, `ArmoredStructureDamage` false.
 
