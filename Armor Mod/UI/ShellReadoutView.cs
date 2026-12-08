@@ -353,7 +353,7 @@ namespace ArmorFragments.UI
             }
             legend.text = result.Bursts
                 ? "HE: bursts on contact, beats no plate whole. " + Colored("speed", SpeedColor)
-                : "Plate beaten: " + Colored("0°", AngleColors[0]) + "  " + Colored("30°", AngleColors[1]) + "  " +
+                : (result.Hesh ? "Plate scabbed: " : "Plate beaten: ") + Colored("0°", AngleColors[0]) + "  " + Colored("30°", AngleColors[1]) + "  " +
                   Colored("60°", AngleColors[2]) + "  " + Colored("speed", SpeedColor) + "  " + Colored("- - target", TargetColor);
         }
 

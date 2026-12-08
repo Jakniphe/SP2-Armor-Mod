@@ -12,6 +12,7 @@ namespace ArmorFragments
         public static bool Wants(PlateImpact impact)
         {
             if (impact.Kind != DamageKind.Blocked && impact.Kind != DamageKind.Penetrated && impact.Kind != DamageKind.Ricochet) return false;
+            if (impact.Hollow) return false;   // it shapes both faces as one plate; a hollow block's two faces are two plates (the stamps)
             return impact.ShellMass > 0f && impact.Speed > 1f && impact.Caliber > 0f;
         }
 

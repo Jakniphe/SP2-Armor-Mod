@@ -61,6 +61,9 @@ namespace ArmorFragments
 
         // HEAT: a shaped charge. Its nose fuze sets it off on the first thing it touches, and its jet goes JetMm into steel (HeatJet).
         public bool Heat;
+        // HESH: its soft nose squashes its plastic explosive flat on the plate before its base fuze fires (ContactBlast, the full shock).
+        public bool Hesh;
+        public bool HeshPat;             // the charge has squashed flat on the plate it hit (not skidded off it)
         public float JetMm;
         public bool JetFormed;           // this is the jet (the charge has gone off), not the shell
         public Vector3 JetOrigin;        // where it formed

@@ -77,7 +77,7 @@ namespace ArmorFragments
         public List<int> Racks = new List<int>();
 
         // The shell's build (see ShellDesign):
-        public int? ShellType;             // t: 0 or none = a steel shell (AP to HE), 1 = HEAT (a shaped charge)
+        public int? ShellType;             // t: 0 or none = a steel shell (AP to HE), 1 = HEAT (a shaped charge), 2 = APCR / HVAP, 3 = HESH
         public int? Era;                   // y: the technology it was made with (ShellEra; none = an older tag, its quality from u=)
         public float? CorePercent;         // p: a sub-caliber core's diameter, percent of the caliber (none = the type's default)
         public int? CoreMaterial;          // m: its material (CoreMaterial; none = tungsten carbide)

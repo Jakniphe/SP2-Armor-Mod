@@ -42,6 +42,13 @@ namespace ArmorFragments
         public const float HeatCharge = 15f;            // percent
         public const float HeatBodyBhn = 250f;          // a thin mild-steel body
 
+        // HESH (high-explosive squash head): a thin mild-steel body full of plastic explosive behind a soft nose. On a plate the nose crumples
+        // and the explosive spreads into a flat pat before the base fuze fires, so the whole of its shock goes into the plate (ContactBlast). A
+        // quarter of its weight is explosive (the 105 mm L35 had about 2 kg in 11 kg); its length sets how much.
+        public const int HeshType = 3;
+        public const float HeshCharge = 25f;            // percent
+        public const float HeshBodyBhn = 200f;          // thin mild steel
+
         // Sub-caliber shells (APCR / HVAP): a hard core inside a light full-caliber body. The whole round flies (its body is the streamlined
         // shape, so it drags as a windshielded shell); at a plate the body crumples and the core alone goes in (ShellInfo.MeetPlate).
         // The core is CorePercent of the caliber wide and CoreLengthShare of the round long (at the default 3.5 calibers, 1.47 calibers: the
@@ -62,6 +69,7 @@ namespace ArmorFragments
 
         public bool Modded;             // a mod cannon's shell (false: the game's own)
         public bool Heat;               // a shaped charge (HEAT) instead of a steel shell
+        public bool Hesh;               // a squash head (HESH)
         public bool SubCaliber;         // a core in a light body (APCR / HVAP)
         public CoreMaterial Core;       // the core's material
         public float CorePercent;       // the core's diameter, percent of the caliber
@@ -145,6 +153,7 @@ namespace ArmorFragments
             get
             {
                 if (!Modded) return Ammunition.ProfileOf(Behaviour);
+                if (Hesh) return ShellProfile.Blunt;
                 return ApCap && !Windshield ? ShellProfile.Capped : ShellProfile.Ogive;
             }
         }
@@ -157,6 +166,7 @@ namespace ArmorFragments
                 if (!Modded) return Explosive ? "HE (game shell)" : "AP (game shell)";
                 if (Sphere) return Explosive ? "Explosive ball" : "Solid ball";
                 if (Heat) return "HEAT";
+                if (Hesh) return "HESH";
                 if (SubCaliber) return Windshield ? "HVAP" : "APCR";
                 if (FillerPercent <= 0f)
                     return ApCap ? (Windshield ? "APCBC" : "APC") : (Windshield ? "APBC" : "AP");
@@ -227,6 +237,21 @@ namespace ArmorFragments
                 design.SensitivityMm = DefaultSensitivityMm;
                 design.CasingBrittleness = 1f - ArmorMaterial.ShellToughness(design.HardnessBhn, design.Quality);
                 design.MassKg = MassOf(design) * (1f - HeatHollowShare);
+                return design;
+            }
+
+            if (tag.ShellType == HeshType && !design.Sphere)
+            {
+                // HESH: plastic explosive in a thin soft body; its base fuze fires once the nose has squashed (on a part that is not armor,
+                // it bursts as it touches, as HE).
+                design.Hesh = true;
+                design.HardnessBhn = HeshBodyBhn;
+                design.FillerPercent = HeshCharge;
+                design.Fuze = FuzeKind.Instant;
+                design.DelayMs = DefaultDelayMs;
+                design.SensitivityMm = DefaultSensitivityMm;
+                design.CasingBrittleness = 1f - ArmorMaterial.ShellToughness(design.HardnessBhn, design.Quality);
+                design.MassKg = MassOf(design);
                 return design;
             }
 
@@ -302,6 +327,8 @@ namespace ArmorFragments
             shell.FillerStrength = FillerStrength;
             shell.Brittleness = Explosive ? CasingBrittleness : 0f;
             shell.Heat = Heat;
+            shell.Hesh = Hesh;
+            shell.HeshPat = false;
             shell.JetMm = JetMm;
             shell.NoseStandoffCD = Heat ? NoseStandoffCD : 0f;
             shell.BreakupCD = ShellEras.BreakupCD(Era);
