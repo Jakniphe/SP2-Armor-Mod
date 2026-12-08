@@ -135,7 +135,7 @@ namespace ArmorFragments
                                      RayKind.None, applyDamage, simulated, plate, true, bounces, resolved);
                 return ImpactOutcome.Penetrated;
             }
-            armorTag = PlateDamageMaps.Weakened(armor, armorTag, point);
+            armorTag = PlateDamageMaps.Weakened(armor, armorTag, point, facingNormal);
 
             if (shell.Heat)
                 return HeatImpact(armor, armorTag, cannonTag, shell, point, direction, normal, facingNormal, angle, applyDamage, simulated,
@@ -145,6 +145,17 @@ namespace ArmorFragments
             // there, dents included). A thinner plate leaves it as it was: the shell goes on as a solid one (and may pass through
             // without bursting).
             // (ImpactRules.Decide makes every decision of this hit: fuze, burst on the face, ricochet, shatter, through or not.)
+            // A HESH's nose crumples on the plate: its explosive squashes flat there unless the slope slides it off first (ContactBlast.SquashChance).
+            // Either way its base fuze sets it off at the plate (as it skids off, as plain HE).
+            if (shell.Hesh)
+            {
+                float squash = ContactBlast.SquashChance(angle);
+                shell.HeshPat = squash >= 1f || Random.value < squash;
+                ArmorFragmentsPlugin.Log.LogInfo(tag + "HESH at " + angle.ToString("F0") + " deg: " +
+                    (shell.HeshPat ? "the charge squashed flat on the plate" : "the nose slid off before the charge could squash; it goes off as plain HE") +
+                    (squash < 1f ? " (chance it squashes " + (squash * 100f).ToString("F0") + "%)" : ""));
+            }
+
             ImpactDecision decision = ImpactRules.Decide(armorTag, ref shell, angle, bounces, true);
 
             // 0) An explosive shell without a fuse (HE), or whose fuse has run out, bursts on the plate's
@@ -156,7 +167,8 @@ namespace ArmorFragments
                                              shell.CaliberMm * 0.001f, Mathf.Clamp01(shell.FillerFraction * 6f), angle, leadTime,
                                              0f, 0f, 1f, simulated, 0f, shell.Profile);
                 BurstOnSurface(shell, point, direction, normal, angle, applyDamage, simulated, leadTime,
-                               shell.HasFuse ? "its fuse ran out at the plate" : "it burst on touching the plate (no fuse)");
+                               shell.Hesh ? (shell.HeshPat ? "its base fuze set off the squashed charge" : "its base fuze went off as it skidded")
+                               : shell.HasFuse ? "its fuse ran out at the plate" : "it burst on touching the plate (no fuse)");
                 return ImpactOutcome.Blocked;
             }
 
@@ -244,6 +256,11 @@ namespace ArmorFragments
                     PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Blocked, point, facingNormal, direction,
                                              shell.CaliberMm * 0.001f, Mathf.Clamp01(shellEnergy / Mathf.Max(absorbed, 1f)), angle, leadTime,
                                              shell.Mass, markSpeed, 1f, simulated, 0f, shell.Profile, shell.ApCap, shattered);
+
+                // What its push does to the plate's back: tears a disc off it, or cracks it (BackFace).
+                if (LeavesMarks(simulated, applyDamage))
+                    StoppedPush(armor, armorTag, shell, point, facingNormal, direction, Mathf.Clamp01(shellEnergy / Mathf.Max(absorbed, 1f)),
+                                perFace, applyDamage, mask, leadTime, tag);
 
                 // A shell with a fuse that the plate stops bursts where it stopped: on the plate's surface. An explosive shell that
                 // shattered bursts there too: its filler goes off as the casing breaks up on the face.
@@ -616,7 +633,7 @@ namespace ArmorFragments
             Launch(fragments, point, null, inside, applyDamage, mask, delay, RayKind.Detonation,
                    out partsHit, out ricochets, out totalDamage);
 
-            string kind = Ammunition.NameOf(shell.Kind);
+            string kind = shell.Hesh ? "HESH" : Ammunition.NameOf(shell.Kind);
             LastImpact.Record(tag + "Burst (" + kind + ": " + why + "), " + fragments.Length + " rays",
                               angle >= 0f ? angle : LastImpact.Angle, angle >= 0f ? 0f : LastImpact.Tolerated,
                               partsHit, ricochets, totalDamage);
@@ -688,7 +705,8 @@ namespace ArmorFragments
                 {
                     if (e.Part == null) break;            // the ground: nothing behind it
                     if (e.Armor == null || e.Open) continue;
-                    float mm = e.Face ? e.Mm : e.Armor.Thickness;
+                    Vector3 outward = Vector3.Dot(e.Normal, point - e.Point) >= 0f ? e.Normal : -e.Normal;
+                    float mm = PlateDamageMaps.WeakenedMm(e.Part, e.Face ? e.Mm : e.Armor.Thickness, e.Point, outward);   // as it is there: dents and scabs thin it
                     long key = ((long)e.Part.GetInstanceID() << 8) ^ (e.Face ? e.FaceIndex + 1 : 0);
                     BlastPlate known;
                     if (!BlastFound.TryGetValue(key, out known) || e.Distance < known.Event.Distance)
@@ -701,8 +719,14 @@ namespace ArmorFragments
             {
                 RayEvent e = found.Event;
                 float distance = Mathf.Max(e.Distance - 1.5f * SurfaceOffset, 0f);   // (a burst is set a hair off the face it hit: that one is in contact)
-                ContactBlast.Result r = ContactBlast.Judge(charge, caliber, length, distance, found.Mm, e.Armor.HardnessBhn);
+                float backDamage = BackFace.DamageAt(e.Part, e.Point);
+                ContactBlast.Result r = ContactBlast.Judge(charge, caliber, length, distance, found.Mm, e.Armor.HardnessBhn, shell.Hesh && shell.HeshPat,
+                                                           backDamage);
                 if (r.Kind == ContactBlast.Outcome.None) continue;
+                // A contact shock that did not tear the back still cracks it: the next one there needs less.
+                float backDamageNow = backDamage;
+                if (r.Contact && (r.Kind == ContactBlast.Outcome.Bulge || r.Kind == ContactBlast.Outcome.Surface) && LeavesMarks(simulated, applyDamage))
+                    backDamageNow = BackFace.Shock(e.Part, e.Point, 0.5f * r.MarkMm * 0.001f, r.BackShare);
                 if (r.Kind == ContactBlast.Outcome.Breach) BlastBreached.Add(e.Part);
 
                 Vector3 n = Vector3.Dot(e.Normal, point - e.Point) >= 0f ? e.Normal : -e.Normal;   // the side the blast is on
@@ -722,7 +746,7 @@ namespace ArmorFragments
                     {
                         if (kind != DamageKind.Burst)
                             PlateDamageMaps.OnImpact(e.Part, plate, kind, e.Point, n, -n, r.MarkMm * 0.001f, Mathf.Clamp01(r.Severity),
-                                                     0f, delay, 0f, 0f, 1f, simulated);
+                                                     0f, delay, 0f, 0f, 1f, simulated, craterDepth: r.ScabDepthMm * 0.001f);
                     }
                     else
                     {
@@ -735,38 +759,81 @@ namespace ArmorFragments
                 }
 
                 string text = tag + "Blast on '" + name + "' at " + (distance * 100f).ToString("F0") + " cm: " + ContactBlast.Describe(r) +
-                              ": " + ContactBlast.Name(r.Kind, r.Contact);
+                              ": " + ContactBlast.Name(r.Kind, r.Contact) +
+                              (r.ScabLayers > 0 ? (r.Kind == ContactBlast.Outcome.Breach ? " by its scabs" : "") + " (" + r.ScabLayers + " layer" +
+                                                  (r.ScabLayers > 1 ? "s" : "") + ", " + r.ScabDepthMm.ToString("F0") + " mm deep)" : "") +
+                              (r.Contact && r.Kind != ContactBlast.Outcome.Breach
+                                  ? " (shock at the back " + (r.BackShare * 100f).ToString("F0") + "% of its spall strength" +
+                                    (backDamage > 0.001f ? ", already " + (backDamage * 100f).ToString("F0") + "% cracked" : "") +
+                                    (backDamageNow > backDamage + 0.001f ? ", now " + (backDamageNow * 100f).ToString("F0") + "% cracked" : "") + ")"
+                                  : "");
                 if (r.Pieces > 0 && r.PieceMassKg > 0.001f && r.PieceSpeed > 30f)
-                {
-                    // The metal leaves from the plate's back, inward, in a cone (wider from a breach).
-                    float each = r.PieceMassKg / r.Pieces;
-                    float diameter = Mathf.Pow(6f * each / (7850f * Mathf.PI), 1f / 3f);
-                    float spread = (r.Kind == ContactBlast.Outcome.Breach ? 35f : 25f) * Mathf.Deg2Rad;
-                    Vector3 axis = -n;
-                    Vector3 side = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
-                    FragmentSpec[] pieces = new FragmentSpec[r.Pieces];
-                    for (int i = 0; i < pieces.Length; i++)
-                    {
-                        float off = spread * Mathf.Sqrt(Random.value);
-                        Vector3 dir = Quaternion.AngleAxis(off * Mathf.Rad2Deg, Quaternion.AngleAxis(Random.Range(0f, 360f), axis) * side) * axis;
-                        float v = r.PieceSpeed * Random.Range(0.8f, 1f);
-                        float m = each * Random.Range(0.6f, 1.4f);
-                        pieces[i] = new FragmentSpec
-                        {
-                            Direction = dir.normalized, Mass = m, Speed = v, Energy = 0.5f * m * v * v,
-                            AreaCm2 = Mathf.PI * 0.25f * diameter * diameter * 10000f, Weight = 1f, Multiplicity = 1f,
-                        };
-                    }
-                    Vector3 back = e.Point + axis * (found.Mm * 0.001f + 0.005f);
-                    int hit, bounces;
-                    float damage;
-                    Launch(pieces, back, e.Face ? null : e.Part, null, applyDamage, mask, delay, RayKind.None,
-                           out hit, out bounces, out damage, e.Face ? e.Part : null);
-                    text += "; " + pieces.Length + " pieces of plate (" + (r.PieceMassKg * 1000f).ToString("F0") + " g) fly in at " +
-                            r.PieceSpeed.ToString("F0") + " m/s, " + hit + " hit a part, damage " + damage.ToString("F1");
-                }
+                    text += "; " + ThrowPlate(e.Part, e.Face, e.Point, n, found.Mm, r.Pieces, r.PieceMassKg, r.PieceSpeed,
+                                              (r.Kind == ContactBlast.Outcome.Breach ? 35f : 25f), applyDamage, mask, delay);
                 ArmorFragmentsPlugin.Log.LogInfo(text);
             }
+        }
+
+        // A shell the plate stopped 'reach' of the way through pushes on the steel left ahead of its nose (BackFace.Push): the back tears off
+        // as a disc where that push beats its spall strength (earlier damage included); otherwise the push adds to the damage there.
+        private static void StoppedPush(PartScript armor, ArmorTag plate, ShellInfo shell, Vector3 point, Vector3 facingNormal, Vector3 direction,
+                                        float reach, bool face, bool applyDamage, int mask, float delay, string tag)
+        {
+            float damage = BackFace.DamageAt(armor, point);
+            BackFace.Stopped s = BackFace.Push(reach, plate.Thickness, shell.PenCaliberMm, plate.HardnessBhn, damage);
+            string text = tag + "Back of the plate: " + s.LigamentMm.ToString("F0") + " mm left ahead of the nose, its push reaches the back at " +
+                          (s.BackPressure / 1e9f).ToString("F2") + " GPa against a spall strength of " + (s.Spall / 1e9f).ToString("F2") + " GPa" +
+                          (damage > 0.001f ? " (already " + (damage * 100f).ToString("F0") + "% cracked)" : "");
+            if (s.Disc)
+            {
+                PlateDamageMaps.OnImpact(armor, plate, DamageKind.BackDisc, point, facingNormal, direction, 2f * s.DiscRadiusM, 1f,
+                                         0f, delay, 0f, 0f, 1f, false, craterDepth: s.DiscThicknessM);
+                text += ": a disc " + (s.DiscRadiusM * 2000f).ToString("F0") + " mm across tore off the back";
+                if (s.DiscMassKg > 0.001f && s.DiscSpeed > 30f)
+                    text += "; " + ThrowPlate(armor, face, point, facingNormal, plate.Thickness, StoppedDiscPieces, s.DiscMassKg, s.DiscSpeed, 25f,
+                                              applyDamage, mask, delay);
+            }
+            else
+            {
+                float now = BackFace.Shock(armor, point, 0.0005f * shell.PenCaliberMm + 0.001f * s.LigamentMm, s.BackPressure / Mathf.Max(s.Spall, 1f));
+                if (now <= damage + 0.001f) return;   // too weak to crack it
+                text += ": it cracks the back, now " + (now * 100f).ToString("F0") + "% cracked";
+            }
+            ArmorFragmentsPlugin.Log.LogInfo(text);
+        }
+
+        private const int StoppedDiscPieces = 6;
+
+        // Metal torn off a plate (blown through, scabbed, a disc off its back) flies off its back, away from the side 'n' faces, in a cone
+        // 'spreadDegrees' wide. Returns the log text.
+        private static string ThrowPlate(PartScript part, bool face, Vector3 point, Vector3 n, float plateMm, int count, float massKg, float speed, float spreadDegrees,
+                                         bool applyDamage, int mask, float delay)
+        {
+            float each = massKg / count;
+            float diameter = Mathf.Pow(6f * each / (7850f * Mathf.PI), 1f / 3f);
+            float spread = spreadDegrees * Mathf.Deg2Rad;
+            Vector3 axis = -n;
+            Vector3 side = Vector3.Cross(axis, Mathf.Abs(axis.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+            FragmentSpec[] pieces = new FragmentSpec[count];
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                float off = spread * Mathf.Sqrt(Random.value);
+                Vector3 dir = Quaternion.AngleAxis(off * Mathf.Rad2Deg, Quaternion.AngleAxis(Random.Range(0f, 360f), axis) * side) * axis;
+                float v = speed * Random.Range(0.8f, 1f);
+                float m = each * Random.Range(0.6f, 1.4f);
+                pieces[i] = new FragmentSpec
+                {
+                    Direction = dir.normalized, Mass = m, Speed = v, Energy = 0.5f * m * v * v,
+                    AreaCm2 = Mathf.PI * 0.25f * diameter * diameter * 10000f, Weight = 1f, Multiplicity = 1f,
+                };
+            }
+            Vector3 back = point + axis * (plateMm * 0.001f + 0.005f);
+            int hit, bounces;
+            float damage;
+            Launch(pieces, back, face ? null : part, null, applyDamage, mask, delay, RayKind.None,
+                   out hit, out bounces, out damage, face ? part : null);
+            return pieces.Length + " pieces of plate (" + (massKg * 1000f).ToString("F0") + " g) fly in at " +
+                   speed.ToString("F0") + " m/s, " + hit + " hit a part, damage " + damage.ToString("F1");
         }
 
         // What the fragments of the cloud being launched bounced off: one entry per kind of surface, with how many

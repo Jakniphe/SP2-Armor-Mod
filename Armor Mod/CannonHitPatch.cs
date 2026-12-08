@@ -91,7 +91,7 @@ namespace ArmorFragments
                 "Shell hit part '" + part.Part.Name + "' at " +
                 speed.ToString("F0") + " m/s, angle " + angle.ToString("F0") + " deg, energy " +
                 EnergyModel.Kilojoules(shell.Energy) + " (mass " + shell.Mass.ToString("F2") +
-                ", caliber " + shell.CaliberMm.ToString("F0") + " mm, " + Ammunition.NameOf(shell.Kind) +
+                ", caliber " + shell.CaliberMm.ToString("F0") + " mm, " + (shell.Hesh ? "HESH" : Ammunition.NameOf(shell.Kind)) +
                 (shell.HasFuse ? ", fuse " + shell.FuseLeft.ToString("F2") + " m" : "") +
                 (shell.Explosive ? ", filler " + (shell.FillerFraction * 100f).ToString("F1") + " %" : "") + ")");
 

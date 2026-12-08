@@ -56,7 +56,7 @@ namespace ArmorFragments
         private const int MaxPitsPerCloud = 96; // fragment marks drawn per plate for one burst
 
         private struct Hole { public int Axis; public bool Front; public float U, V, R; }
-        private struct Dent { public int Axis; public float U, V, R, D; }
+        private struct Dent { public int Axis; public bool Front, Torn; public float U, V, R, D; }   // Torn: metal torn off (a scab), not pushed aside
 
         private sealed class PlateState
         {
@@ -205,8 +205,9 @@ namespace ArmorFragments
             float facing;
             if (!ChooseAxis(state.Info, part.transform.InverseTransformDirection(worldNormal).normalized, out axis, out facing)) return false;   // an edge: no map there
             PlateGeometry g = state.Info.GeometryOf(axis);
-            bool front = facing > 0f;
-            Vector2 at = g.ToPlane(part.transform.InverseTransformPoint(worldPoint));
+            Vector3 local = part.transform.InverseTransformPoint(worldPoint);
+            bool front = IsHollow(g, state.Info.ThicknessM) ? OnFront(g, local) : facing > 0f;
+            Vector2 at = g.ToPlane(local);
             if (!InAnyHole(state, axis, front, at)) return false;
             if (radius <= 0f) return true;
             for (int i = 0; i < 8; i++)
@@ -230,6 +231,25 @@ namespace ArmorFragments
 
         // Which of the block's faces a surface normal (in the part's frame) looks at: 0 = the plate's own two big faces, 1 and 2 = the sides of a
         // thick block. False if it lines up with none of them well enough (an edge or a corner, which has no map).
+        // A face of a hollow block: the block is much deeper across this map than the plate is thick, so the map's two faces are two
+        // plates of their own.
+        private static bool IsHollow(PlateGeometry g, float thicknessM)
+        {
+            return g.Depth > 1.5f * thicknessM + 0.01f;
+        }
+
+        // Which of the map's faces a point is on (the front is +N).
+        private static bool OnFront(PlateGeometry g, Vector3 partLocal)
+        {
+            return Vector3.Dot(partLocal - g.Origin, g.N) > 0f;
+        }
+
+        // The face a record belongs to: on a hollow block, the struck plate (a hit from inside comes in through the other side of it).
+        private static bool PlateSide(PlateImpact impact)
+        {
+            return impact.Inside ? !impact.Front : impact.Front;
+        }
+
         private static bool ChooseAxis(PlateInfo info, Vector3 normalLocal, out int axis, out float facing)
         {
             axis = 0;
@@ -246,40 +266,55 @@ namespace ArmorFragments
         }
 
         // The plate as it is at this point: thinner where it is dented. Returns the same tag if nothing changed.
-        public static ArmorTag Weakened(PartScript part, ArmorTag tag, Vector3 worldPoint)
+        //   worldNormal: the face's outward normal there, for a face of a per-face block (its own dents only); zero for a whole plate.
+        public static ArmorTag Weakened(PartScript part, ArmorTag tag, Vector3 worldPoint, Vector3 worldNormal = default(Vector3))
         {
-            float factor = ThicknessFactor(part, tag.Thickness, worldPoint);
+            float factor = ThicknessFactor(part, tag.Thickness, worldPoint, worldNormal);
             if (factor > 0.999f) return tag;
             return tag.Plate(tag.Thickness * factor);
         }
 
         // The same for a plain thickness (a face of a per-face block): the thickness left, in mm.
-        public static float WeakenedMm(PartScript part, float thicknessMm, Vector3 worldPoint)
+        public static float WeakenedMm(PartScript part, float thicknessMm, Vector3 worldPoint, Vector3 worldNormal = default(Vector3))
         {
-            return thicknessMm * ThicknessFactor(part, thicknessMm, worldPoint);
+            return thicknessMm * ThicknessFactor(part, thicknessMm, worldPoint, worldNormal);
         }
 
         // 1 = untouched, down to 0.4 where the plate is dented.
-        private static float ThicknessFactor(PartScript part, float thicknessMm, Vector3 worldPoint)
+        // A face of a per-face block (worldNormal given) counts only the dents in that face; a whole plate, those in its big faces.
+        private static float ThicknessFactor(PartScript part, float thicknessMm, Vector3 worldPoint, Vector3 worldNormal)
         {
             if (States.Count == 0 || !Weakens) return 1f;
             PlateState state;
             if (!States.TryGetValue(part, out state) || state.Dents.Count == 0) return 1f;
 
-            PlateGeometry g = state.Info.Geometry;
+            int faceAxis = 0;
+            bool oneFace = false, faceFront = false;
+            if (worldNormal.sqrMagnitude > 1e-6f && ArmorFaces.IsPerFace(part))
+            {
+                float facing;
+                oneFace = ChooseAxis(state.Info, part.transform.InverseTransformDirection(worldNormal).normalized, out faceAxis, out facing);
+                if (!oneFace) faceAxis = 0;
+                faceFront = IsHollow(state.Info.GeometryOf(faceAxis), thicknessMm * 0.001f)
+                    ? OnFront(state.Info.GeometryOf(faceAxis), part.transform.InverseTransformPoint(worldPoint)) : facing > 0f;
+            }
+            PlateGeometry g = state.Info.GeometryOf(faceAxis);
             Vector2 at = g.ToPlane(part.transform.InverseTransformPoint(worldPoint));
             float thickness = Mathf.Max(thicknessMm * 0.001f, 0.001f);
-            float lost = 0f;
+            float lost = 0f, torn = 0f;
             foreach (Dent dent in state.Dents)
             {
-                if (dent.Axis != 0) continue;   // a dent in a side thins the block across its width, not the plate across its thickness
+                if (dent.Axis != faceAxis) continue;   // a dent in a side thins the block across its width, not the plate across its thickness
+                if (oneFace && dent.Front != faceFront) continue;   // the block's other face is another plate
                 float du = at.x - dent.U, dv = at.y - dent.V;
                 float rho = Mathf.Sqrt(du * du + dv * dv) / dent.R;
                 if (rho >= 1f) continue;
                 float bowl = 1f - rho * rho;
-                lost += dent.D * bowl * bowl;
+                if (dent.Torn) torn += dent.D * bowl * bowl;
+                else lost += dent.D * bowl * bowl;
             }
-            return Mathf.Clamp(1f - lost / thickness, 0.4f, 1f);
+            // Dented steel is pushed aside (the plate keeps at least 0.4 of itself there); torn-off steel is gone.
+            return Mathf.Clamp(Mathf.Clamp(1f - lost / thickness, 0.4f, 1f) - torn / thickness, 0.02f, 1f);
         }
 
         // ---- What the model tells ------------------------------------------------------------------
@@ -330,11 +365,14 @@ namespace ArmorFragments
             Vector2 along = g.DirectionToPlane(directionLocal);
 
             float thickness = armor != null ? armor.Thickness * 0.001f : info.ThicknessM;
+            bool hollow = IsHollow(g, thickness);
             PlateImpact impact = new PlateImpact
             {
                 Kind = kind,
                 Axis = axis,
                 Front = signedFacing > 0f,
+                Hollow = hollow,
+                Inside = hollow && OnFront(g, part.transform.InverseTransformPoint(point)) != signedFacing > 0f,
                 U = at.x, V = at.y,
                 DirU = along.x, DirV = along.y,
                 Angle = angle,
@@ -373,6 +411,7 @@ namespace ArmorFragments
             PlateInfo info = remoteInfo;
             if (info == null) return;
             if (impact.Shattered) impact.Profile = ShellProfile.Blunt;
+            impact.Hollow = IsHollow(info.GeometryOf(impact.Axis), impact.Thickness);
             if (Weakens) Record(part, info, impact);
             if (Visuals) Show(part, new[] { impact }, delay);
             if (Visuals && impact.Shattered) ShatterPits(part, info, impact, delay);
@@ -416,6 +455,7 @@ namespace ArmorFragments
                     Kind = DamageKind.Ricochet,   // a short groove running outward
                     Axis = impact.Axis,
                     Front = impact.Front,
+                    Hollow = impact.Hollow, Inside = impact.Inside,
                     U = impact.U + outward.x * r, V = impact.V + outward.y * r,
                     DirU = outward.x, DirV = outward.y,
                     Angle = (body ? 40f : 50f) + 30f * lean + 15f * (float)random.NextDouble(),   // longer streaks on a more oblique hit
@@ -453,6 +493,7 @@ namespace ArmorFragments
                     Kind = DamageKind.Pit,
                     Axis = impact.Axis,
                     Front = impact.Front,
+                    Hollow = impact.Hollow, Inside = impact.Inside,
                     U = impact.U + offset.x, V = impact.V + offset.y,
                     Caliber = impact.Caliber * (0.06f + 0.10f * (float)random.NextDouble()),
                     Strength = 0.3f + 0.5f * (float)random.NextDouble(),
@@ -533,13 +574,17 @@ namespace ArmorFragments
             float signedFacing;
             if (!ChooseAxis(info, normalLocal, out axis, out signedFacing)) return;   // an edge or a corner: it has no map
             PlateGeometry g = info.GeometryOf(axis);
-            Vector2 at = g.ToPlane(part.transform.InverseTransformPoint(point));
+            Vector3 local = part.transform.InverseTransformPoint(point);
+            Vector2 at = g.ToPlane(local);
+            bool hollow = IsHollow(g, info.ThicknessM);
             buffer.Delay = Mathf.Min(buffer.Delay, delay);
             buffer.Impacts.Add(new PlateImpact
             {
                 Kind = passed ? DamageKind.SmallHole : DamageKind.Pit,
                 Axis = axis,
                 Front = signedFacing > 0f,
+                Hollow = hollow,
+                Inside = hollow && OnFront(g, local) != signedFacing > 0f,
                 U = at.x, V = at.y,
                 Caliber = diameterMeters,
                 Strength = strength,
@@ -555,16 +600,18 @@ namespace ArmorFragments
             if (!States.TryGetValue(part, out state)) States[part] = state = new PlateState { Info = info };
 
             float caliber = Mathf.Max(impact.Caliber, 0.002f);
+            bool side = PlateSide(impact);
             switch (impact.Kind)
             {
                 case DamageKind.Blocked:
-                    AddDent(state, impact.Axis, impact.U, impact.V, caliber * (0.85f + 0.5f * impact.Strength), caliber * (0.08f + 0.32f * impact.Strength));
+                    AddDent(state, impact.Axis, side, impact.U, impact.V, caliber * (0.85f + 0.5f * impact.Strength), caliber * (0.08f + 0.32f * impact.Strength));
                     break;
 
                 case DamageKind.Penetrated:
                 {
-                    AddDent(state, impact.Axis, impact.U, impact.V, caliber * 0.85f, caliber * 0.10f);
-                    AddHole(state, impact.Axis, impact.Front, impact.U, impact.V, caliber * 0.5f);
+                    AddDent(state, impact.Axis, side, impact.U, impact.V, caliber * 0.85f, caliber * 0.10f);
+                    AddHole(state, impact.Axis, side, impact.U, impact.V, caliber * 0.5f);
+                    if (impact.Hollow) break;   // the block's other face is another plate
 
                     Vector2 dir = new Vector2(impact.DirU, impact.DirV);
                     dir = dir.sqrMagnitude < 0.0001f ? new Vector2(1f, 0f) : dir.normalized;
@@ -574,20 +621,24 @@ namespace ArmorFragments
                 }
 
                 case DamageKind.BlastHole:
-                    AddHole(state, impact.Axis, impact.Front, impact.U, impact.V, caliber * 0.5f);
-                    AddHole(state, impact.Axis, !impact.Front, impact.U, impact.V, caliber * 0.6f);
+                    AddHole(state, impact.Axis, side, impact.U, impact.V, caliber * 0.5f);
+                    if (!impact.Hollow) AddHole(state, impact.Axis, !impact.Front, impact.U, impact.V, caliber * 0.6f);
                     break;
 
-                case DamageKind.Scab:   // a fifth of the plate torn off its back
-                    AddDent(state, impact.Axis, impact.U, impact.V, caliber * 0.75f, impact.Thickness * 0.2f);
+                case DamageKind.BackDisc:   // the disc torn off its back
+                    AddDent(state, impact.Axis, side, impact.U, impact.V, caliber * 0.5f, impact.Depth, true);
+                    break;
+
+                case DamageKind.Scab:   // the layers torn off its back (a fifth of the plate from a version that did not say)
+                    AddDent(state, impact.Axis, side, impact.U, impact.V, caliber * 0.75f, impact.Depth > 0f ? impact.Depth : impact.Thickness * 0.2f, true);
                     break;
             }
         }
 
-        private static void AddDent(PlateState state, int axis, float u, float v, float radius, float depth)
+        private static void AddDent(PlateState state, int axis, bool front, float u, float v, float radius, float depth, bool torn = false)
         {
             if (state.Dents.Count >= MaxRecords) state.Dents.RemoveAt(0);
-            state.Dents.Add(new Dent { Axis = axis, U = u, V = v, R = radius, D = depth });
+            state.Dents.Add(new Dent { Axis = axis, Front = front, Torn = torn, U = u, V = v, R = radius, D = depth });
         }
 
         private static void AddHole(PlateState state, int axis, bool front, float u, float v, float radius)
@@ -1158,6 +1209,7 @@ namespace ArmorFragments
             Holding.Clear();
             LitWanted.Clear();
             HoldingMeshes.Clear();
+            BackFace.Clear();        // the cracks in the plates' backs
             PartDecals.Shutdown();   // the decals on the other parts too
             Message = "Cleared";
         }

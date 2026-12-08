@@ -718,7 +718,7 @@ namespace ArmorFragments.UI
         //    explosive shell, its fuze and casing. The name it reads out follows from these.
         //  - HEAT: a shaped charge with a nose fuze. Its length, a standoff nose, and its charge.
         //  - APCR / HVAP: a hard core in a light full-caliber body. Its length, the core's width and material.
-        private static readonly string[] ShellTypes = { "AP / HE", "HEAT", "APCR / HVAP" };
+        private static readonly string[] ShellTypes = { "AP / HE", "HEAT", "APCR / HVAP", "HESH" };
 
         // Under the game's Projectile Velocity slider (which stops at 1,250 m/s): a box to type any muzzle velocity.
         private static void VelocityRow(PanelBuilder builder)
@@ -752,8 +752,9 @@ namespace ArmorFragments.UI
             if (!design.Sphere)
                 builder.Choice("Type", "What kind of shell it is. AP / HE: a steel shell, from solid shot to high explosive. HEAT: a shaped charge whose jet " +
                                "goes the same depth at any range or speed. APCR / HVAP: a hard core in a light body, very fast and deep up close, but it " +
-                               "loses its speed quickly with range. Each type keeps its own settings.",
-                               ShellTypes, design.Heat ? 1 : design.SubCaliber ? ShellDesign.ApcrType : 0,
+                               "loses its speed quickly with range. HESH: plastic explosive that squashes flat on the plate and tears a scab off its back, the same at " +
+                               "any range and hardly bothered by slope. Each type keeps its own settings.",
+                               ShellTypes, design.Heat ? 1 : design.SubCaliber ? ShellDesign.ApcrType : design.Hesh ? ShellDesign.HeshType : 0,
                                i => Switch(tags, () => tags.Cannon.ShellType = i == 0 ? (int?)null : i));
             builder.Choice("Era", "The technology it was made with: the quality of the shell and its steel, the strength of its explosive, and how deep a shaped charge " +
                            "goes. " + ShellEras.Name(design.Era) + ": " + ShellEras.YearsOf(design.Era) + ".",
@@ -773,6 +774,11 @@ namespace ArmorFragments.UI
             if (design.SubCaliber)
             {
                 SubCaliberRows(builder, tags, design);
+                return;
+            }
+            if (design.Hesh)
+            {
+                HeshRows(builder, design, tags);
                 return;
             }
 
@@ -832,6 +838,19 @@ namespace ArmorFragments.UI
                 ShellDesign.MinLength, ShellDesign.MaxLength, 0.1f, design.LengthCalibers, " cal", v => tags.Cannon.LengthCalibers = v, true);
             builder.Text("Standoff", design.NoseStandoffCD.ToString("0.0", CultureInfo.InvariantCulture) + " charge widths");
             builder.Text("Fuze", "Instant (nose)");
+            CasingRow(builder, design);
+        }
+
+        // A HESH shell's own rows: its length (how much explosive it carries), its charge and its fuze. What its pat does is in the readout.
+        private static void HeshRows(PanelBuilder builder, ShellDesign design, PartTags tags)
+        {
+            Slider(builder, tags, "Length", "The shell's length in calibers. A quarter of its weight is explosive, so a longer shell carries more and scabs " +
+                                            "thicker plate; it is also heavier.",
+                ShellDesign.MinLength, ShellDesign.MaxLength, 0.1f, design.LengthCalibers, " cal", v => tags.Cannon.LengthCalibers = v, true);
+            float charge = design.MassKg * design.FillerPercent / 100f;
+            builder.Text("Charge", charge.ToString("0.00", CultureInfo.InvariantCulture) + " kg (" +
+                                   (charge * design.FillerStrength).ToString("0.00", CultureInfo.InvariantCulture) + " kg TNT)");
+            builder.Text("Fuze", "Base, once the nose squashes");
             CasingRow(builder, design);
         }
 
@@ -1731,8 +1750,13 @@ namespace ArmorFragments.UI
             // HE bursts on the first thing it touches (FragmentSpawner.BurstOnSurface): the shell itself goes
             // through nothing, only its fragments do. APHE goes through like AP. A HEAT shell's jet goes its depth along its path at any
             // range (HeatJet): the plate it beats at an angle is that depth x cos(angle).
-            bool bursts = KindOfCannon(cannonPart) == AmmoKind.HE && !shell.Heat;
-            string Mm(float angle) => shell.Heat
+            bool bursts = KindOfCannon(cannonPart) == AmmoKind.HE && !shell.Heat && !shell.Hesh;
+            float heshCharge = shell.Mass * shell.FillerFraction * (shell.FillerStrength > 0f ? shell.FillerStrength : 1f);
+            string Mm(float angle) => shell.Hesh
+                ? (ContactBlast.SquashChance(angle) >= 0.5f
+                    ? ContactBlast.Judge(heshCharge, shell.CaliberMm, shell.PenLengthMm, 0f, 1f, rha.HardnessBhn, true).ScabMm.ToString("F0", CultureInfo.InvariantCulture) + " mm (scab)"
+                    : "skids")
+                : shell.Heat
                 ? (shell.JetMm * HeatJet.StandoffFactor(shell.NoseStandoffCD, shell.BreakupCD) / HeatJet.PlateCostMm(new ArmorTag { Thickness = 1f }, angle)).ToString("F0", CultureInfo.InvariantCulture) + " mm (jet)"
                 : bursts
                 ? "none (HE bursts)"

@@ -167,6 +167,7 @@ namespace ArmorFragments
                     Shattered = f.Length > 23 && f[23] == "1",
                     HeatJet = f.Length > 24 && f[24] == "1",
                     Depth = f.Length > 25 ? Num(f[25]) : 0f,
+                    Inside = f.Length > 26 && f[26] == "1",
                 };
                 PlateDamageMaps.OnRemoteImpact(part, impact, Num(f[20]));
             }
@@ -205,6 +206,7 @@ namespace ArmorFragments
             s.Append(',').Append(i.Shattered ? "1" : "0");   // likewise: from an older version, not shattered
             s.Append(',').Append(i.HeatJet ? "1" : "0");     // likewise: from an older version, no jet splash
             s.Append(",").Append(F(i.Depth));                // likewise: from an older version, no jet crater depth
+            s.Append(',').Append(i.Inside ? "1" : "0");      // likewise: from an older version, hit from outside
             return s.ToString();
         }
 

@@ -44,7 +44,7 @@ namespace ArmorFragments.UI
             public float[] Speeds;   // m/s at each
             public float[][] Most;   // [graph angle][sample]: the thickest target steel beaten (mm, square to the plate)
             public Cell[,] Cells;    // [table range][table angle]
-            public bool Heat, Bursts;
+            public bool Heat, Hesh, Bursts;
         }
 
         public static Result Compute(PartScript cannonPart)
@@ -67,7 +67,8 @@ namespace ArmorFragments.UI
 
             ShellInfo muzzle = ShellAt(design, r.Speeds[0]);
             r.Heat = muzzle.Heat;
-            r.Bursts = design.Behaviour == AmmoKind.HE && !muzzle.Heat;
+            r.Hesh = muzzle.Hesh;
+            r.Bursts = design.Behaviour == AmmoKind.HE && !muzzle.Heat && !muzzle.Hesh;
 
             ArmorTag steel = Target(1f);
             r.Most = new float[GraphAngles.Length][];
@@ -126,9 +127,17 @@ namespace ArmorFragments.UI
         private static float Most(ShellInfo shell, ArmorTag steel, float angle, Result r)
         {
             if (r.Bursts) return 0f;
+            if (r.Hesh) return ContactBlast.SquashChance(angle) >= 0.5f ? Hesh(shell, steel).ScabMm : 0f;
             if (r.Heat) return JetMm(shell) / Mathf.Max(HeatJet.PlateCostMm(steel, angle), 0.001f);
             if (shell.Speed <= 0f) return 0f;
             return EnergyModel.MostThicknessMm(shell, steel, angle);
+        }
+
+        // HESH: what its pat does to this plate (the plate's own thickness: a slope only matters to whether the pat forms).
+        private static ContactBlast.Result Hesh(ShellInfo shell, ArmorTag plate)
+        {
+            float charge = shell.Mass * shell.FillerFraction * (shell.FillerStrength > 0f ? shell.FillerStrength : 1f);
+            return ContactBlast.Judge(charge, shell.CaliberMm, shell.PenLengthMm, 0f, plate.Thickness, plate.HardnessBhn, true);
         }
 
         private static float JetMm(ShellInfo shell)
@@ -153,6 +162,25 @@ namespace ArmorFragments.UI
                               "Jet " + N(jet) + " mm of steel, the plate costs " + N(cost) + " mm: " +
                               (cell.Kind == Outcome.Through ? "the jet gets through" : "the jet is stopped") +
                               "\nBeats " + N(Most(shell, steel, angle, r)) + " mm at this angle";
+                return cell;
+            }
+            if (r.Hesh)
+            {
+                ContactBlast.Result h = Hesh(shell, plate);
+                float squash = ContactBlast.SquashChance(angle);
+                string what = h.Kind == ContactBlast.Outcome.Breach ? "blows a hole through it"
+                            : h.Kind == ContactBlast.Outcome.Scab ? "tears a scab off its back (" + N(h.PieceMassKg * 1000f) + " g at " + N(h.PieceSpeed) + " m/s)"
+                            : h.Kind == ContactBlast.Outcome.Bulge ? "bulges its back, nothing comes off"
+                            : "only dishes its face";
+                bool through = h.Kind == ContactBlast.Outcome.Breach || h.Kind == ContactBlast.Outcome.Scab;
+                cell.Kind = squash < 0.5f ? Outcome.Bursts : through ? Outcome.Through : Outcome.Stopped;
+                cell.Kept = 0f;
+                cell.Detail = where + "HESH: the same at any range; the plate's own thickness counts, not its slope\n" + plateText + "\n" +
+                              h.ChargeKg.ToString("F1", CultureInfo.InvariantCulture) + " kg of TNT squashed flat: breaches up to " + N(h.BreachMm) + " mm, scabs " + N(h.ScabMm) +
+                              ", bulges " + N(h.BulgeMm) + "\n" +
+                              (squash <= 0f ? "Too steep: the nose slides off before the charge squashes; it goes off as plain HE"
+                               : (squash < 1f ? "Chance the charge squashes here: " + N(squash * 100f) + "% (else it goes off as plain HE). " : "") +
+                                 "Squashed, it " + what);
                 return cell;
             }
             if (r.Bursts)
