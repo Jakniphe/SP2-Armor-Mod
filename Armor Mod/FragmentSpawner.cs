@@ -219,6 +219,9 @@ namespace ArmorFragments
                 // counts it down). The physical shell is retired by the hit patch.
                 ShellInfo bounced = shell;
                 bounced.Speed = Mathf.Sqrt(2f * energyOut / Mathf.Max(shell.Mass, 0.000001f));
+                bounced.TumbleFromRicochet();
+                if (bounced.TumbleDegPerM > shell.TumbleDegPerM)
+                    ArmorFragmentsPlugin.Log.LogInfo(tag + "It leaves the bounce tumbling: side-on " + (90f / bounced.TumbleDegPerM).ToString("F1") + " m on");
                 ShellFlight.Continue(point + n * SurfaceOffset, reflected, bounced, cannonTag, null, leaveOut,
                                      leadTime, 0f, RayKind.Ricochet, applyDamage, simulated, plate, true, bounces + 1,
                                      resolved);
@@ -255,7 +258,8 @@ namespace ArmorFragments
                 if (LeavesMarks(simulated, applyDamage))
                     PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Blocked, point, facingNormal, direction,
                                              shell.CaliberMm * 0.001f, Mathf.Clamp01(shellEnergy / Mathf.Max(absorbed, 1f)), angle, leadTime,
-                                             shell.Mass, markSpeed, 1f, simulated, 0f, shell.Profile, shell.ApCap, shattered);
+                                             shell.Mass, markSpeed, 1f, simulated, 0f, shell.Profile, shell.ApCap, shattered,
+                                             yawDeg: shell.YawDeg, penLength: shell.PenLengthMm * 0.001f);
 
                 // What its push does to the plate's back: tears a disc off it, or cracks it (BackFace).
                 if (LeavesMarks(simulated, applyDamage))
@@ -373,7 +377,8 @@ namespace ArmorFragments
             if (LeavesMarks(simulated, applyDamage))
                 PlateDamageMaps.OnImpact(armor, armorTag, DamageKind.Penetrated, point, facingNormal, direction,
                                          (decision.Plugged ? decision.PlugCaliberMm : shell.CaliberMm) * 0.001f, Mathf.Clamp01(absorbed / Mathf.Max(shellEnergy, 1f)), angle, leadTime,
-                                         shell.Mass, markSpeed, 1f, simulated, EnergyModel.DeflectionDegrees(armorTag, shell, angle), shell.Profile, shell.ApCap, shattered);
+                                         shell.Mass, markSpeed, 1f, simulated, EnergyModel.DeflectionDegrees(armorTag, shell, angle), shell.Profile, shell.ApCap, shattered,
+                                         yawDeg: shell.YawDeg, penLength: shell.PenLengthMm * 0.001f);
 
             // 4) The shell is not spent by the plate: what the plate did not take and did not turn into
             //    fragments goes on, bent a little toward the plate's normal. (An explosive shell with a fuse
@@ -488,6 +493,7 @@ namespace ArmorFragments
                 tag + "Shell goes through plate " + plate + " with " + EnergyModel.Kilojoules(energyAfter) + " of " +
                 EnergyModel.Kilojoules(energyIn) + ", turned " + LastImpact.Deflection.ToString("F1") + " deg" +
                 (shell.YawDeg > 0.05f ? ", axis yawed " + shell.YawDeg.ToString("F1") + " deg (strikes " + shell.PenCaliberMm.ToString("F0") + " mm wide)" : "") +
+                (shell.TumbleDegPerM > 0.5f ? ", turning " + shell.TumbleDegPerM.ToString("F0") + " deg a meter" : "") +
                 (shell.Core ? ", core " + (shell.CoreMass * 1000f).ToString("F0") + " g, body " + ((shell.Mass - shell.CoreMass) * 1000f).ToString("F0") + " g left" : ""));
 
             // The ray restarts on the plate's FRONT surface, where the shell went in, with the plate ignored, not

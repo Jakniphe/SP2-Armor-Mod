@@ -67,10 +67,44 @@ namespace ArmorFragments
         public const float CoreLengthShare = 0.42f;
         public const float BodyDensity = 3200f;         // kg/m3
 
+        // Sabot rounds: a penetrator held in the bore by a light alloy sabot that falls away at the muzzle, so only the penetrator flies
+        // and strikes. The penetrator is the core width (p=) of the bore wide and PenetratorLd of its own widths long (a=), of a core
+        // material of its era. One type; what it is follows from its length:
+        //  - Up to FinLd: APDS (discarding sabot, spun). A short core in a pot sabot of light alloy as long as itself, filling the bore
+        //    around it (an estimate: the WWII and early Cold War pot sabots were thick light alloy cups). Spin keeps a core straight only
+        //    while it is short, which is where the line is drawn.
+        //  - Longer: APFSDS (fin-stabilized), from the Cold War on. A long rod with steel fins (FinShare of its mass) in a saddle sabot. The sabot's light alloy is
+        //    SabotRodShare of the rod's length times the bore's area outside the rod, fitted to the 120 mm DM53 (5 kg flying, 8.35 kg
+        //    with its sabot).
+        //  - In the air, only the penetrator: its width and weight, a pointed shape with drag ApdsForm or ApfsdsForm times a windshielded
+        //    shell's. Fitted to the speed lost with range: the 17-pounder's APDS (209 mm at 500 yards, 161 at 2000: about 140 m/s lost per
+        //    km near 1150 m/s, with a 40 mm, 3.1 kg core) and, for APFSDS, the DM53 (about 55 m/s per km at 1670 m/s) and the early Soviet
+        //    125 mm steel rods (about 140 m/s per km near 1800 m/s), which the one factor fits both.
+        public const int SabotType = 4;
+        public const float ApdsForm = 2.0f, ApfsdsForm = 2.1f;
+        public const float SabotDensity = 2800f;        // kg/m3, aluminium alloy
+        public const float FinShare = 0.06f;
+        public const float SabotRodShare = 0.16f;
+        public const float FinLd = 6f;                  // longer than this, the penetrator has fins (APFSDS)
+        public const float MinSabotPercent = 12f, MaxSabotPercent = 60f;
+        public const float MinSabotLd = 2.5f, MaxSpunLd = 6f, MaxSabotLd = 35f;
+        public const float DefaultApdsPercent = 45f, DefaultApdsLd = 4f;         // a WWII or early Cold War APDS
+        public const float DefaultApfsdsPercent = 22f, DefaultApfsdsLd = 20f;    // a Cold War or modern APFSDS
+
+        // The longest penetrator of an era: fins (and so long rods) come in the Cold War.
+        public static float MaxLdOf(ShellEra era)
+        {
+            return era >= ShellEra.ColdWar ? MaxSabotLd : MaxSpunLd;
+        }
+
         public bool Modded;             // a mod cannon's shell (false: the game's own)
         public bool Heat;               // a shaped charge (HEAT) instead of a steel shell
         public bool Hesh;               // a squash head (HESH)
-        public bool SubCaliber;         // a core in a light body (APCR / HVAP)
+        public bool SubCaliber;         // a core in a light body (APCR / HVAP), or in a sabot (APDS, APFSDS)
+        public bool Sabot;              // the sabot falls away at the muzzle: only the penetrator flies (APDS, APFSDS)
+        public bool Fins;               // fin-stabilized (APFSDS)
+        public float PenetratorLd;      // a sabot round's penetrator: its length in its own widths
+        public float SabotMassKg;       // the sabot that falls away
         public CoreMaterial Core;       // the core's material
         public float CorePercent;       // the core's diameter, percent of the caliber
         public float CoreMassKg;
@@ -112,7 +146,19 @@ namespace ArmorFragments
         {
             get { return Windshield && !ApCap; }
         }
-        public float MassKg;
+        public float MassKg;            // the round as loaded (with its sabot)
+
+        // What flies after the muzzle: a sabot round's penetrator, otherwise the whole shell.
+        public float FlightMassKg
+        {
+            get { return Sabot ? CoreMassKg : MassKg; }
+        }
+
+        // The type number of the Type list (CannonTag t=).
+        public int TypeIndex
+        {
+            get { return Heat ? 1 : Hesh ? HeshType : Sabot ? SabotType : SubCaliber ? ApcrType : 0; }
+        }
 
         public bool Explosive
         {
@@ -167,6 +213,7 @@ namespace ArmorFragments
                 if (Sphere) return Explosive ? "Explosive ball" : "Solid ball";
                 if (Heat) return "HEAT";
                 if (Hesh) return "HESH";
+                if (Sabot) return Fins ? "APFSDS" : "APDS";
                 if (SubCaliber) return Windshield ? "HVAP" : "APCR";
                 if (FillerPercent <= 0f)
                     return ApCap ? (Windshield ? "APCBC" : "APC") : (Windshield ? "APBC" : "AP");
@@ -203,7 +250,7 @@ namespace ArmorFragments
                 HardnessBhn = tag != null
                     ? tag.ShellBhn
                     : ArmorFragmentsPlugin.DefaultShellHardness.Value / 100f * ArmorMaterial.ReferenceShellBhn,
-                Quality = tag != null ? tag.ShellQuality : ArmorMaterial.DefaultShellQuality,
+                Quality = ArmorMaterial.DefaultShellQuality,
                 Era = ShellEras.Default,
                 FillerStrength = 1f,
             };
@@ -220,9 +267,11 @@ namespace ArmorFragments
             }
 
             design.Modded = true;
-            // The era sets the quality; an older tag (no era) keeps the quality it was given.
-            design.Era = tag.Era.HasValue ? ShellEras.Clamp(tag.Era.Value) : ShellEras.Default;
-            if (tag.Era.HasValue) design.Quality = ShellEras.Quality(design.Era);
+            // The era sets the quality.
+            design.Era = ShellEras.Clamp(tag.Era);
+            ShellEra first = ShellEras.First(design.Sphere ? 0 : tag.ShellType ?? 0);
+            if (design.Era < first) design.Era = first;   // a type has no eras from before it was made
+            design.Quality = ShellEras.Quality(design.Era);
             design.FillerStrength = ShellEras.FillerStrength(design.Era);
             design.LengthCalibers = Mathf.Clamp(tag.LengthCalibers ?? DefaultLength, MinLength, MaxLength);
 
@@ -235,7 +284,7 @@ namespace ArmorFragments
                 design.Fuze = FuzeKind.Instant;
                 design.DelayMs = DefaultDelayMs;
                 design.SensitivityMm = DefaultSensitivityMm;
-                design.CasingBrittleness = 1f - ArmorMaterial.ShellToughness(design.HardnessBhn, design.Quality);
+                design.CasingBrittleness = CasingBrittlenessOf(design.HardnessBhn);
                 design.MassKg = MassOf(design) * (1f - HeatHollowShare);
                 return design;
             }
@@ -245,13 +294,40 @@ namespace ArmorFragments
                 // HESH: plastic explosive in a thin soft body; its base fuze fires once the nose has squashed (on a part that is not armor,
                 // it bursts as it touches, as HE).
                 design.Hesh = true;
+                design.FillerStrength = ShellEras.HeshFillerStrength(design.Era);
                 design.HardnessBhn = HeshBodyBhn;
                 design.FillerPercent = HeshCharge;
                 design.Fuze = FuzeKind.Instant;
                 design.DelayMs = DefaultDelayMs;
                 design.SensitivityMm = DefaultSensitivityMm;
-                design.CasingBrittleness = 1f - ArmorMaterial.ShellToughness(design.HardnessBhn, design.Quality);
+                design.CasingBrittleness = CasingBrittlenessOf(design.HardnessBhn);
                 design.MassKg = MassOf(design);
+                return design;
+            }
+
+            if (tag.ShellType == SabotType && !design.Sphere)
+            {
+                bool rods = design.Era >= ShellEra.ColdWar;   // a new sabot round starts as its era's usual one
+                design.SubCaliber = true;
+                design.Sabot = true;
+                design.PenetratorLd = Mathf.Clamp(tag.PenetratorLd ?? (rods ? DefaultApfsdsLd : DefaultApdsLd), MinSabotLd, MaxLdOf(design.Era));
+                bool fins = design.PenetratorLd > FinLd;
+                design.Fins = fins;
+                CoreMaterial fallback = rods && CoreMaterials.InEra(CoreMaterial.TungstenAlloy, design.Era) ? CoreMaterial.TungstenAlloy : CoreMaterials.Default;
+                design.Core = CoreMaterials.Clamp(tag.CoreMaterial ?? (int)fallback);
+                if (!CoreMaterials.InEra(design.Core, design.Era)) design.Core = fallback;   // not made yet in its era
+                design.CorePercent = Mathf.Clamp(tag.CorePercent ?? (rods ? DefaultApfsdsPercent : DefaultApdsPercent), MinSabotPercent, MaxSabotPercent);
+                design.HardnessBhn = CoreMaterials.Bhn(design.Core);
+                design.Fuze = FuzeKind.None;
+                design.CasingBrittleness = 0f;
+                float d = design.CaliberMm / 1000f, dc = design.CoreCaliberMm / 1000f;
+                float length = design.PenetratorLd * dc;
+                float area = Mathf.PI * 0.25f * dc * dc, ring = Mathf.Max(Mathf.PI * 0.25f * d * d - area, 0f);
+                design.CoreLengthMm = length * 1000f;
+                design.CoreMassKg = Mathf.Max(area * length * CoreMaterials.Density(design.Core), 0.001f) * (fins ? 1f + FinShare : 1f);
+                design.SabotMassKg = ring * (fins ? SabotRodShare * length : length) * SabotDensity;
+                design.LengthCalibers = fins ? length / d : length / d + 1f;   // a pot sabot's base and the core's cap add about a caliber
+                design.MassKg = design.CoreMassKg + design.SabotMassKg;
                 return design;
             }
 
@@ -260,6 +336,7 @@ namespace ArmorFragments
                 // APCR / HVAP: the core of its material in a light body; solid.
                 design.SubCaliber = true;
                 design.Core = CoreMaterials.Clamp(tag.CoreMaterial ?? (int)CoreMaterials.Default);
+                if (!CoreMaterials.InEra(design.Core, design.Era)) design.Core = CoreMaterials.Default;   // not made yet in its era
                 design.CorePercent = Mathf.Clamp(tag.CorePercent ?? DefaultCorePercent, MinCorePercent, MaxCorePercent);
                 design.HardnessBhn = CoreMaterials.Bhn(design.Core);
                 design.Fuze = FuzeKind.None;
@@ -289,11 +366,18 @@ namespace ArmorFragments
             else design.Fuze = FuzeKind.Instant;
             design.DelayMs = Mathf.Max(tag.FuseDelayMs ?? DefaultDelayMs, 0f);
             design.SensitivityMm = Mathf.Max(tag.FuseSensitivityMm ?? DefaultSensitivityMm, 0f);
-            // The casing breaks up as its steel does: harder or poorer steel into more, smaller fragments (ArmorMaterial).
-            design.CasingBrittleness = 1f - ArmorMaterial.ShellToughness(design.HardnessBhn, design.Quality);
+            // The casing breaks up as its steel does: harder steel into more, smaller fragments.
+            design.CasingBrittleness = CasingBrittlenessOf(design.HardnessBhn);
 
             design.MassKg = MassOf(design);
             return design;
+        }
+
+        // How finely an explosive shell's casing breaks up: from its steel's hardness (harder steel, smaller pieces). Not from its quality:
+        // better-made steel is tougher, which keeps a shot whole, but a casing made to fragment is made to break up, not to hold.
+        private static float CasingBrittlenessOf(float bhn)
+        {
+            return 1f - ArmorMaterial.ShellToughness(bhn, 100f);
         }
 
         // Steel with the filler's share of the mass at the explosive's density, plus the caps' steel.
@@ -334,6 +418,7 @@ namespace ArmorFragments
             shell.BreakupCD = ShellEras.BreakupCD(Era);
             shell.PenLengthMm = LengthM * 1000f;
             shell.Core = SubCaliber;
+            if (Sabot) shell.CaliberMm = CoreCaliberMm;   // the sabot is gone: the penetrator is all that flies
             if (SubCaliber)
             {
                 shell.CoreCaliberMm = CoreCaliberMm;

@@ -92,12 +92,13 @@ namespace ArmorFragments
             ShellDesign design = ShellDesign.Of(data, tag);
             return new ShellAero
             {
-                DiameterM = design.CaliberMm / 1000f,
-                MassKg = design.MassKg,
+                DiameterM = (design.Sabot ? design.CoreCaliberMm : design.CaliberMm) / 1000f,   // a sabot round: the penetrator alone
+                MassKg = design.FlightMassKg,
                 Nose = design.Nose,
                 Sphere = design.Sphere,
                 Windshield = design.Modded && design.Streamlined,
-                ExtraForm = design.SubCaliber ? (design.Windshield ? ShellDesign.HvapForm : ShellDesign.ApcrForm) : 1f,
+                ExtraForm = design.Sabot ? (design.Fins ? ShellDesign.ApfsdsForm : ShellDesign.ApdsForm)
+                          : design.SubCaliber ? (design.Windshield ? ShellDesign.HvapForm : ShellDesign.ApcrForm) : 1f,
             };
         }
 

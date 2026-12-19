@@ -21,7 +21,7 @@ namespace PenLab
         public float DelayMs = ShellDesign.DefaultDelayMs;
         public float SensitivityMm = ShellDesign.DefaultSensitivityMm;
         public float ShellBhn = ArmorMaterial.ReferenceShellBhn;
-        public float ShellQuality = ArmorMaterial.DefaultShellQuality;
+        public int Era = (int)ShellEras.Default;                   // 0 WWI .. 3 Modern: its quality and filler
         public int ShellType;                                   // 0 AP / HE, 2 APCR / HVAP
         public float CorePct = ShellDesign.DefaultCorePercent;
         public int CoreMaterial;
@@ -82,7 +82,7 @@ namespace PenLab
             CannonTag tag = new CannonTag
             {
                 ShellBhn = q.ShellBhn,
-                ShellQuality = q.ShellQuality,
+                Era = q.Era,
                 LengthCalibers = q.LengthCal,
                 ApCap = q.ApCap,
                 Windshield = q.Windshield,

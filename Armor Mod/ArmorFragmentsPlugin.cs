@@ -158,6 +158,7 @@ namespace ArmorFragments
         internal static ConfigEntry<float> MaxDeflection;
         internal static ConfigEntry<int> MaxPlates;
         internal static ConfigEntry<bool> SimShellExplosive;
+        internal static ConfigEntry<float> TestYaw;
         internal static ConfigEntry<float> SimpleFragmentArea;
         internal static ConfigEntry<int> MaxPartsPerFragment;
         internal static ConfigEntry<float> SpreadBaseAngle;
@@ -893,6 +894,10 @@ namespace ArmorFragments
             SimShellFuseDistance = Config.Bind("Simulation", "SimulatedShellFuseDistance", 0.5f,
                 new ConfigDescription("Fuse of the simulated explosive shell: meters after the first impact at which it bursts.",
                     new AcceptableValueRange<float>(0.1f, 10f)));
+            TestYaw = Config.Bind("Simulation", "TestPenetratorYaw", 0f,
+                new ConfigDescription("A test: every shell of a mod cannon (and the simulated shot) reaches its first plate with its axis turned this " +
+                                      "many degrees from its path, so it strikes wider than it is (ShellInfo.YawDeg). 0 = straight, as in normal play.",
+                    new AcceptableValueRange<float>(0f, 90f)));
             SimShellExplosive = Config.Bind("Simulation", "SimulatedShellExplosive", false,
                 "Simulated shell: off = armor-piercing (goes through plates and flies on), on = explosive (breaks up on the plate). " +
                 "A real cannon uses its own 'Projectile Type' (Basic = armor-piercing, Explosive).");

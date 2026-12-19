@@ -118,7 +118,7 @@ namespace ArmorFragments.UI
 
         private static ShellInfo ShellAt(ShellDesign design, float speed)
         {
-            ShellInfo shell = new ShellInfo { Mass = design.MassKg, Speed = speed, CaliberMm = design.CaliberMm };
+            ShellInfo shell = new ShellInfo { Mass = design.FlightMassKg, Speed = speed, CaliberMm = design.CaliberMm };
             design.Configure(ref shell);
             return shell;
         }

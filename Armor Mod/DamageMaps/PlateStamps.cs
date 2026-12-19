@@ -33,6 +33,15 @@ namespace ArmorFragments
         public float Strength;     // 0..1: how hard the hit was compared with what the plate could take
         public float Thickness;    // meters
         public int Seed;
+        public float YawDeg;       // the penetrator's axis turned from its path (0 = straight)
+        public float PenLength;    // its length, meters
+
+        // The way a yawed penetrator's nose is turned, radians along the plate: any way round, by the seed (the same for every player).
+        public float YawAzimuth
+        {
+            get { return (((uint)Seed * 2654435761u) >> 16) % 360u * (Mathf.PI / 180f); }
+        }
+
         public bool Hollow;        // a face of a hollow (per-face) block: the map's two faces are two plates, each with its back inside the block
         public bool Inside;        // ... hit from inside the block: only the struck plate's outer surface (its back here) shows
 
@@ -299,6 +308,7 @@ namespace ArmorFragments
                 }
             }
             AddOblique(cpu, impact);
+            AddYawGouge(cpu, impact);
             if (flex) AddFlex(cpu, impact);
             LimitDepth(cpu, impact.Thickness, impact.Caliber);
             PaintImpact(cpu, impact);
@@ -331,6 +341,41 @@ namespace ArmorFragments
             float caliber = Mathf.Max(impact.Caliber, 0.002f);
             float strength = Mathf.Clamp01(impact.Strength);
             Streak(c, c.Get(impact.Front ? 0 : 1), u0, v0, u1, v1, Mathf.Max(caliber * 0.5f, 1.6f / Mathf.Min(c.PxU, c.PxV)), caliber * (0.02f + 0.05f * strength) * t);
+        }
+
+        // A yawed penetrator does not leave a round hole: its side and tail slap the face in a slot as long as its length reaches sideways
+        // (length x sin(yaw)), deepest by the hole. False when that is too short to show. (The quick marks; the impact simulation pushes
+        // the metal aside with the turned shell itself, ImpactSim.PushOne.)
+        private static bool YawSpan(PlateImpact impact, out float u1, out float v1)
+        {
+            u1 = v1 = 0f;
+            if (impact.Kind != DamageKind.Blocked && impact.Kind != DamageKind.Penetrated) return false;
+            if (impact.Inside || impact.YawDeg <= 0f) return false;
+            float reach = impact.PenLength * Mathf.Sin(Mathf.Min(impact.YawDeg, 90f) * Mathf.Deg2Rad);
+            if (reach < Mathf.Max(impact.Caliber, 0.002f) * 0.25f) return false;
+            float phi = impact.YawAzimuth;
+            u1 = impact.U - Mathf.Cos(phi) * reach;
+            v1 = impact.V - Mathf.Sin(phi) * reach;
+            return true;
+        }
+
+        public static void AddYawGouge(PlateCpu c, PlateImpact impact)
+        {
+            float u1, v1;
+            if (!YawSpan(impact, out u1, out v1)) return;
+            float caliber = Mathf.Max(impact.Caliber, 0.002f);
+            float depth = caliber * (0.10f + 0.15f * Mathf.Clamp01(impact.Strength));
+            float width = Mathf.Max(caliber * 0.45f, 1.6f / Mathf.Min(c.PxU, c.PxV));
+            PlateCpu.Face face = c.Get(impact.Front ? 0 : 1);
+            Streak(c, face, impact.U, impact.V, u1, v1, width, depth);
+            Streak(c, face, impact.U, impact.V, (impact.U + u1) * 0.5f, (impact.V + v1) * 0.5f, width * 1.15f, depth);
+        }
+
+        // The slot's paint: rubbed off to the steel.
+        private static void YawScrape(PlateCpu c, PlateCpu.Face f, PlateImpact impact, float caliber, float strength)
+        {
+            float u1, v1;
+            if (YawSpan(impact, out u1, out v1)) Scrape(c, f, impact.U, impact.V, u1, v1, caliber, strength, impact.Seed + 5);
         }
 
         // ---- Flexing: a heavy blow bends the whole plate a little ----
@@ -420,6 +465,7 @@ namespace ArmorFragments
                     if (showEntry) Splash(cpu, cpu.Get(entry), impact.U, impact.V, caliber * 1.6f, 0.08f + 0.12f * strength, caliber * (0.55f + 0.30f * strength), 1f, impact.Seed, elong, dir);
                     if (showEntry) FollowShape(cpu, cpu.Get(entry), caliber, impact.Seed);
                     if (showEntry) ObliqueScrape(cpu, cpu.Get(entry), impact, caliber, strength);
+                    if (showEntry) YawScrape(cpu, cpu.Get(entry), impact, caliber, strength);
                     break;
                 case DamageKind.Penetrated:
                 {
@@ -431,6 +477,7 @@ namespace ArmorFragments
                     if (showEntry) FollowShape(cpu, cpu.Get(entry), caliber, impact.Seed);
                     if (showExit) FollowShape(cpu, cpu.Get(exit), caliber, impact.Seed + 1);
                     if (showEntry) ObliqueScrape(cpu, cpu.Get(entry), impact, caliber, strength);
+                    if (showEntry) YawScrape(cpu, cpu.Get(entry), impact, caliber, strength);
                     break;
                 }
                 case DamageKind.Ricochet:

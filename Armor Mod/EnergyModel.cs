@@ -105,10 +105,12 @@ namespace ArmorFragments
         // A plate as thick (along the path) as this share of the body's caliber strips the whole body; a thinner one part of it.
         public const float BodyStripCalibers = 0.25f;
 
-        // Yaw: how far (degrees) the penetrator's axis is turned from its path, by the plates it has gone through (AddPlateYaw). A penetrator
+        // Yaw: how far (degrees) the penetrator's axis is turned from its path (by plates and ricochets: Tumbling, below). A penetrator
         // PenLengthMm long goes into a crater about twice its width; while its tail stays inside the crater the yaw costs nothing. Past the
         // critical yaw, sin(critical) = width / (2 x length), its side sweeps the crater wall and it strikes as something wider: its width
         // + length x (sin(yaw) - sin(critical)). A short shell (3.5 calibers) can take about 8 degrees, a long rod (L/D 20) under 1.5.
+        // How deep it gets goes by the measured yaw curves instead (EnergyModel.YawPenetrationShare for a rod, RigidYawShare for the
+        // rest); the width is what its hole, its plate's slope and the back of the plate see.
         public float YawDeg;
         public float PenLengthMm;
 
@@ -125,18 +127,70 @@ namespace ArmorFragments
             }
         }
 
-        // A plate 'thicknessMm' thick hit at 'angleDegrees' that the penetrator has gone through turns its axis: the plate pushes the nose
-        // sideways as it goes in, more the more slanted (none square to it or grazing), and a heavier, longer penetrator turns less:
-        //     yaw (radians) = plate density x thickness / (penetrator density x its length) x sin(2 x angle).
+        // Tumbling: a knock turns a penetrator's axis and can leave it turning, so its yaw grows as it flies on (TumbleDegPerM), taken as
+        // the angle off its path, 0..90 (past 90 it is coming base first).
+        //  - Ricochet: 7.62 mm bullets that bounced off wood and tile at 5 to 11 degrees struck paper screens some 17 cm on side-on
+        //    (Nishshanka, Shepherd et al. 2022): 90 degrees in about 7 bullet lengths, taken per length for any shell.
+        //  - Through a still plate: a fast long rod takes no spin and no sideways speed from it (Lidén's reverse impact tests: tungsten
+        //    rods of L/D 15 to 45 at 2 km/s through slanted steel plates a rod's width thick; IJIE 32, 2006), so a penetrator of
+        //    LongRodLd and up gets none. A shorter one's axis is turned, more the more slanted the plate (none square to it or grazing)
+        //    and less the heavier and longer it is:
+        //        turn (radians) = plate density x thickness / (penetrator density x its length) x sin(2 x angle),
+        //    and the same push, a quarter of its length from its middle, keeps it turning (an estimate: no test of this is behind it).
         // Turns from different plates add up as random pushes (the square root of the sum of squares). A 20 mm plate at 60 degrees turns
-        // a 75 mm AP shell about 4 degrees and a 30 mm carbide core about 6.
+        // a 75 mm AP shell about 4 degrees, and it gains about 4 more for every 10 cm of gap behind.
+        public float TumbleDegPerM;
+
+        private const float LongRodLd = 10f;
+        private const float RicochetSideOnLengths = 7f;
+
+        private float StraightWidthMm
+        {
+            get { return Core && CoreCaliberMm > 0f ? CoreCaliberMm : CaliberMm; }
+        }
+
+        public bool LongRod
+        {
+            get { return PenLengthMm >= LongRodLd * StraightWidthMm; }
+        }
+
+        // A ball has no axis to turn.
+        private bool CanTumble
+        {
+            get { return PenLengthMm > 1.2f * StraightWidthMm; }
+        }
+
+        // The shell has gone through a plate 'thicknessMm' thick, hit at 'angleDegrees'.
         public void AddPlateYaw(float thicknessMm, float angleDegrees)
         {
-            if (PenLengthMm <= 0f) return;
+            if (!CanTumble || LongRod) return;
             float density = Core && CoreDensity > 0f ? CoreDensity : 7850f;
             float turn = 7850f * Mathf.Max(thicknessMm, 0f) / (density * PenLengthMm) *
-                         Mathf.Abs(Mathf.Sin(2f * Mathf.Clamp(angleDegrees, 0f, 90f) * Mathf.Deg2Rad)) * Mathf.Rad2Deg;
-            YawDeg = Mathf.Sqrt(YawDeg * YawDeg + turn * turn);
+                         Mathf.Abs(Mathf.Sin(2f * Mathf.Clamp(angleDegrees, 0f, 90f) * Mathf.Deg2Rad));   // radians
+            float length = PenLengthMm / 1000f, width = StraightWidthMm / 1000f;
+            float perMeter = turn * 0.25f * length / (length * length / 12f + width * width / 16f);       // radians
+            Knock(turn * Mathf.Rad2Deg, perMeter * Mathf.Rad2Deg);
+        }
+
+        // The shell has bounced off a plate (a ricochet or a glance).
+        public void TumbleFromRicochet()
+        {
+            if (!CanTumble) return;
+            Knock(0f, 90f / (RicochetSideOnLengths * PenLengthMm / 1000f));
+        }
+
+        private void Knock(float turnDeg, float degPerM)
+        {
+            YawDeg = Mathf.Min(Mathf.Sqrt(YawDeg * YawDeg + turnDeg * turnDeg), 90f);
+            TumbleDegPerM = Mathf.Sqrt(TumbleDegPerM * TumbleDegPerM + degPerM * degPerM);
+        }
+
+        // 'meters' of flight to the next plate.
+        public void FlyTumbling(float meters)
+        {
+            if (TumbleDegPerM <= 0f || meters <= 0f) return;
+            float turned = (YawDeg + TumbleDegPerM * meters) % 180f;
+            YawDeg = turned > 90f ? 180f - turned : turned;
         }
 
         public float PenMass
@@ -287,11 +341,60 @@ namespace ArmorFragments
             {
                 float width = Mathf.Max(shell.CoreCaliberMm, 0.1f);
                 return CoreMaterials.ErodingPenetrationMm(shell.CoreMat, shell.PenLengthMm, width, shell.Speed)
-                       * width / Mathf.Max(shell.PenCaliberMm, width);
+                       * YawPenetrationShare(shell.YawDeg, shell.PenLengthMm / width, shell.Speed);
             }
             float k = shell.Core ? CoreMaterials.KFactor(shell.CoreMat) : 1f;
-            return DeMarrePenetrationMm(shell.PenMass, shell.Speed, shell.PenCaliberMm, k) * FillerPenetrationFactor(shell.FillerFraction)
+            float straight = shell.Core && shell.CoreCaliberMm > 0f ? shell.CoreCaliberMm : shell.CaliberMm;
+            float yawShare = shell.LongRod ? YawPenetrationShare(shell.YawDeg, shell.PenLengthMm / straight, shell.Speed) : RigidYawShare(shell.YawDeg);
+            return DeMarrePenetrationMm(shell.PenMass, shell.Speed, straight, k) * yawShare * FillerPenetrationFactor(shell.FillerFraction)
                    * (shell.ApCap ? CapPenetrationFactor : 1f);
+        }
+
+        // A yawed long rod (its axis turned from its path), tungsten alloy into rolled armor:
+        //  - Critical yaw (Bjerke et al. 1992): the rod's tail first touches the crater wall when
+        //        sin(critical) = (crater / rod width - 1) / (2 x L/D),   crater / rod width = 1.1524 + 0.3388 v + 0.1286 v^2   (v in km/s).
+        //    Below it the yaw costs nothing: 1.5 degrees for L/D 20 at 1.65 km/s, 2.6 for L/D 10 at 1.4 km/s.
+        //  - Past it, what it still gets through, against its yaw over the critical yaw (x): 1 / (1 + 0.033 (x - 1)^1.5). Fitted to the measured
+        //    depths of Yaziv, Rosenberg and Riegel (1990: L/D 10 at 1.4 km/s, yaw 0 to 32 degrees) and Hohler and Behner (1999: L/D 20 at
+        //    1.65 km/s, yaw 0 to 60 degrees) as plotted by Kong, Li and Fang (2016, J. Appl. Mech. 83, 121008, Fig. 4), which fall on one
+        //    curve against x: about 0.88 at x = 3, 0.72 at 7, 0.44 at 12.5, 0.31 at 19 and 0.11 at 40.
+        public static float CriticalYawDeg(float lengthToWidth, float speed)
+        {
+            float v = Mathf.Max(speed, 0f) / 1000f;
+            float crater = 1.1524f + 0.3388f * v + 0.1286f * v * v;
+            return Mathf.Asin(Mathf.Clamp01((crater - 1f) / (2f * Mathf.Max(lengthToWidth, 0.5f)))) * Mathf.Rad2Deg;
+        }
+
+        public static float YawPenetrationShare(float yawDeg, float lengthToWidth, float speed)
+        {
+            if (yawDeg <= 0f) return 1f;
+            float critical = Mathf.Max(CriticalYawDeg(lengthToWidth, speed), 0.1f);
+            if (yawDeg <= critical) return 1f;
+            return 1f / (1f + 0.033f * Mathf.Pow(yawDeg / critical - 1f, 1.5f));
+        }
+
+        // A yawed rigid penetrator (a steel shell, a carbide or steel core): its ballistic limit rises with the yaw from the first degree
+        // (there is no free angle, as a rod's crater gives). Up to 20 degrees, Goldsmith, Tam and Tomer's experiments (1995): +2 to 4.5% at 5,
+        // +3.9 to 7.5% at 10, +7.8 to 9.8% at 15, +12.6% at 20, about 0.63% a degree. Past that, the shape of Fonseca, Peixoto and Nichele's
+        // simulations of a blunt L/D 3 steel cylinder against 10 mm of 4340 steel (2025, their Table 4, the three meshes' average): the
+        // limit x 1.52 at 30 degrees, 1.80 at 45, 2.08 at 60, 2.07 at 75 and 1.93 at 90 (side on), scaled to meet the experiments at 20
+        // (their simulations run about twice the experiments there, x 1.29). At a given speed de Marre then gives the plate it still
+        // beats: (1 / the limit's rise) ^ (1 / DeMarreThickness).
+        private static readonly float[] RigidYawDeg = { 0f, 20f, 30f, 45f, 60f, 75f, 90f };
+        private static readonly float[] RigidYawLimit = { 1f, 1.126f, 1.327f, 1.571f, 1.816f, 1.81f, 1.685f };
+
+        public static float RigidYawLimitRise(float yawDeg)
+        {
+            float a = Mathf.Clamp(yawDeg, 0f, 90f);
+            for (int i = 1; i < RigidYawDeg.Length; i++)
+                if (a <= RigidYawDeg[i])
+                    return Mathf.Lerp(RigidYawLimit[i - 1], RigidYawLimit[i], (a - RigidYawDeg[i - 1]) / (RigidYawDeg[i] - RigidYawDeg[i - 1]));
+            return RigidYawLimit[RigidYawLimit.Length - 1];
+        }
+
+        public static float RigidYawShare(float yawDeg)
+        {
+            return yawDeg <= 0f ? 1f : Mathf.Pow(RigidYawLimitRise(yawDeg), -1f / DeMarreThickness);
         }
 
         // De Marre says the speed a plate needs grows as its thickness ^ 0.7, so the energy it takes grows as thickness ^ 1.4: the share

@@ -95,14 +95,19 @@ namespace ArmorFragments
             float angle = Vector3.Angle(direction, ray.Hit.normal);
             angle = Mathf.Min(angle, 180f - angle);
 
+            // A tumbling shell has turned further on the way here.
+            ShellInfo arriving = shell;
+            arriving.FlyTumbling(ray.Hit.distance);
+
             ArmorFragmentsPlugin.Log.LogInfo(
                 tag + origin + "; its ballistic ray passed through " + ray.PassedThrough + " parts (damage " +
                 damage.ToString("F1") + ") and met armor '" + ray.Part.Part.Name + "'" + FaceText(ray) + " at " +
                 ray.Hit.distance.ToString("F1") + " m with " + EnergyModel.Kilojoules(ray.Energy) +
-                " of " + EnergyModel.Kilojoules(shell.Energy));
+                " of " + EnergyModel.Kilojoules(shell.Energy) +
+                (arriving.TumbleDegPerM > 0.5f ? ", tumbled to " + arriving.YawDeg.ToString("F0") + " deg off its path" : ""));
 
             // It reaches the armor slower than it started.
-            ShellInfo atArmor = shell;
+            ShellInfo atArmor = arriving;
             atArmor.Speed = Mathf.Min(shell.Speed, Mathf.Sqrt(2f * ray.Energy / Mathf.Max(shell.Mass, 0.000001f)));
             atArmor.FuseLeft = burst.FuseLeft;   // the way flown to the armor has used some of the fuse
 

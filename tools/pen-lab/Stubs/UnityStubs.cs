@@ -29,6 +29,7 @@ namespace UnityEngine
         public static float Cos(float v) { return (float)Math.Cos(v); }
         public static float Tan(float v) { return (float)Math.Tan(v); }
         public static float Atan2(float y, float x) { return (float)Math.Atan2(y, x); }
+        public static float Asin(float v) { return (float)Math.Asin(v); }
         public static float Log(float v) { return (float)Math.Log(v); }
         public static float Log(float v, float b) { return (float)Math.Log(v, b); }
         public static float Pow(float v, float p) { return (float)Math.Pow(v, p); }

@@ -14,7 +14,7 @@ It prints the address (http://localhost:5058) and opens the page. `-- --no-brows
 sets another address.
 
 ## The page
-- **Shell**: what the Shell panel sets: caliber, muzzle velocity, length, filler, hardness and quality (the casing's brittleness
+- **Shell**: what the Shell panel sets: caliber, muzzle velocity, length, filler, hardness and era (the casing's brittleness
   follows from them), sphere, AP cap, windshield, and (with filler) an instant or delay fuze with its delay and sensitivity.
 - **Plate**: thickness, hardness (BHN), quality, face-hardened.
 - **Shot**: angle from the plate's normal, range (the shell is flown there with the mod's air drag), and how many shots the batch fires.

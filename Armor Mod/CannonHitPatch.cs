@@ -93,7 +93,8 @@ namespace ArmorFragments
                 EnergyModel.Kilojoules(shell.Energy) + " (mass " + shell.Mass.ToString("F2") +
                 ", caliber " + shell.CaliberMm.ToString("F0") + " mm, " + (shell.Hesh ? "HESH" : Ammunition.NameOf(shell.Kind)) +
                 (shell.HasFuse ? ", fuse " + shell.FuseLeft.ToString("F2") + " m" : "") +
-                (shell.Explosive ? ", filler " + (shell.FillerFraction * 100f).ToString("F1") + " %" : "") + ")");
+                (shell.Explosive ? ", filler " + (shell.FillerFraction * 100f).ToString("F1") + " %" : "") +
+                (shell.YawDeg > 0.05f ? ", axis yawed " + shell.YawDeg.ToString("F1") + " deg: " + YawText(shell) : "") + ")");
 
             if (!Handled.Add(__instance.GetInstanceID()))
             {
@@ -252,6 +253,19 @@ namespace ArmorFragments
         // Mass: the shell's own Rigidbody (the game sets it from the cannon's projectile volume).
         // Caliber: from the cannon that fired it; if that cannon is gone, from the shell's own size
         // (the game scales the shell to half the cannon's diameter, and caliber = scale x 1000 mm).
+        // What the yaw costs: an eroding rod by the measured curve (EnergyModel.YawPenetrationShare), anything else by how wide it strikes.
+        private static string YawText(ShellInfo shell)
+        {
+            if (shell.LongRod || (shell.Core && CoreMaterials.Eroding(shell.CoreMat)))
+            {
+                float ld = shell.PenLengthMm / Mathf.Max(shell.CoreCaliberMm, 0.1f);
+                return "L/D " + ld.ToString("F0") + ", critical yaw " + EnergyModel.CriticalYawDeg(ld, shell.Speed).ToString("F1") + " deg, keeps " +
+                       (EnergyModel.YawPenetrationShare(shell.YawDeg, ld, shell.Speed) * 100f).ToString("F0") + "% of its penetration";
+            }
+            return "its ballistic limit x" + EnergyModel.RigidYawLimitRise(shell.YawDeg).ToString("F2") + ", keeps " +
+                   (EnergyModel.RigidYawShare(shell.YawDeg) * 100f).ToString("F0") + "% of its penetration";
+        }
+
         private static ShellInfo BuildShell(CannonProjectileScript projectile, CannonScript cannonScript,
                                             CannonTag cannonTag, float speed)
         {
@@ -277,7 +291,11 @@ namespace ArmorFragments
                 CaliberMm = data != null ? data.CaliberInMilimeters : caliber,
             };
             // Its kind, fuze, filler and casing: the cannon's shell design (the game's own shell for a cannon without a tag).
-            if (data != null) ShellDesign.Of(data, cannonTag).Configure(ref shell);
+            if (data != null)
+            {
+                ShellDesign.Of(data, cannonTag).Configure(ref shell);
+                shell.YawDeg = ArmorFragmentsPlugin.TestYaw.Value;   // the yaw test (0 in normal play)
+            }
             else Ammunition.Configure(ref shell, explosive, cannonTag);
             return shell;
         }

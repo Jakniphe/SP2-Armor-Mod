@@ -31,9 +31,13 @@ namespace ArmorFragments
     //    1.6 km/s. (The equation was fitted for L/D 4 and up, 1 to 3.5 km/s.) Carbide outdoes them below about 1 km/s because it stays
     //    rigid; faster, it shatters more and more (most hits at 1.3 km/s), and they win.
     // Tungsten alloy and uranium cores don't break up as carbide does; they flatten and wear away as they go in.
+    //
+    // The era a material came into service (FirstEras): carbide in WWII (the German PzGr 40, 1940), tungsten alloy and uranium in the Cold
+    // War (tungsten alloy APDS and APFSDS from the 1970s, uranium from about 1980), steel in any.
     internal static class CoreMaterials
     {
         private static readonly string[] Names = { "T carbide", "Tungsten alloy", "Uranium (DU)", "Steel" };   // short: the dropdown's box is narrow
+        private static readonly ShellEra[] FirstEras = { ShellEra.WWII, ShellEra.ColdWar, ShellEra.ColdWar, ShellEra.WWI };
         private static readonly float[] Densities = { 14500f, 17500f, 18600f, 7850f };   // kg/m3
         private static readonly float[] Bhns = { 1300f, 350f, 300f, 600f };            // Brinell, or its flow pressure for carbide
         private static readonly float[] Toughnesses = { 0.05f, 1f, 1f, -1f };           // 0..1; -1 = as shell steel of its hardness
@@ -58,6 +62,15 @@ namespace ArmorFragments
 
         public static string Name(CoreMaterial m) { return Names[(int)m]; }
         public static string[] AllNames() { return (string[])Names.Clone(); }
+        public static bool InEra(CoreMaterial m, ShellEra era) { return era >= FirstEras[(int)m]; }
+
+        // The materials there were in an era, in order.
+        public static System.Collections.Generic.List<CoreMaterial> OfEra(ShellEra era)
+        {
+            var list = new System.Collections.Generic.List<CoreMaterial>();
+            for (int i = 0; i < Names.Length; i++) if (InEra((CoreMaterial)i, era)) list.Add((CoreMaterial)i);
+            return list;
+        }
         public static float Density(CoreMaterial m) { return Densities[(int)m]; }
         public static float Bhn(CoreMaterial m) { return Bhns[(int)m]; }
         public static float Toughness(CoreMaterial m) { return Toughnesses[(int)m]; }
