@@ -294,9 +294,7 @@ namespace ArmorFragments
             if (data != null)
             {
                 ShellDesign.Of(data, cannonTag).Configure(ref shell);
-                // RELEASE-STRIP-BEGIN
                 shell.YawDeg = ArmorFragmentsPlugin.TestYaw.Value;   // the yaw test (0 in normal play)
-                // RELEASE-STRIP-END
             }
             else Ammunition.Configure(ref shell, explosive, cannonTag);
             return shell;

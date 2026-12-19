@@ -107,6 +107,7 @@ namespace ArmorFragments
 
             // The panel, its button and the designer's section.
             Step("panel", UI.ArmorPanel.Shutdown);
+            Step("shell panel", UI.ShellPanel.Shutdown);   // before the designer's section: it gives the game its controls back
             Step("designer section", UI.DesignerSection.Shutdown);
 
             // The patches, then what depends on them being gone.

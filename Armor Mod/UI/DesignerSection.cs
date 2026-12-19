@@ -148,6 +148,11 @@ namespace ArmorFragments.UI
             SelectedFace = AllFaces;
             liveBlocks.Clear();
 
+            // The ammo rack rows sit in the game's own Cannon section, not in ours.
+            if (cannonRows != null && cannonRows.gameObject != null) cannonRows.Destroy();
+            cannonRows = null;
+            shellBuilt = false;
+
             if (section != null) section.Destroy();
         }
         // RELEASE-STRIP-END

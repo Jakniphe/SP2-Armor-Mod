@@ -56,6 +56,19 @@ namespace ArmorFragments.UI
             if (Alive) dialog.ClearContent(IsMoved);
         }
 
+        // RELEASE-STRIP-BEGIN
+        // The plugin is being unloaded: the game's controls go back to the Cannon section and the window closes.
+        public static void Shutdown()
+        {
+            ReturnGameControls();
+            if (Alive) dialog.Close();
+            dialog = null;
+            flyoutRect = null;
+            wanted = false;
+            showing = false;
+        }
+        // RELEASE-STRIP-END
+
         // ---- The game's own shell controls ----------------------------------------------------------------------------------
         //
         // The game's Cannon section has the shell's Projectile Style, Projectile Velocity, Caliber and Tracer Spacing (its Projectile Type
