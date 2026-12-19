@@ -483,7 +483,7 @@ namespace ArmorFragments.UI
                         if (on)
                         {
                             // A new mod cannon starts as a plain AP shell; caps, filler and fuze are added in the Shell panel.
-                            if (tags.Cannon == null) tags.Cannon = new CannonTag { FillerPercent = 0f, Era = (int)ShellEras.Default };
+                            if (tags.Cannon == null) tags.Cannon = new CannonTag { FillerPercent = 0f };
                         }
                         else
                         {
@@ -718,7 +718,7 @@ namespace ArmorFragments.UI
         //    explosive shell, its fuze and casing. The name it reads out follows from these.
         //  - HEAT: a shaped charge with a nose fuze. Its length, a standoff nose, and its charge.
         //  - APCR / HVAP: a hard core in a light full-caliber body. Its length, the core's width and material.
-        private static readonly string[] ShellTypes = { "AP / HE", "HEAT", "APCR / HVAP", "HESH" };
+        private static readonly string[] ShellTypes = { "AP / HE", "HEAT", "APCR / HVAP", "HESH", "Sabot" };
 
         // Under the game's Projectile Velocity slider (which stops at 1,250 m/s): a box to type any muzzle velocity.
         private static void VelocityRow(PanelBuilder builder)
@@ -753,22 +753,32 @@ namespace ArmorFragments.UI
                 builder.Choice("Type", "What kind of shell it is. AP / HE: a steel shell, from solid shot to high explosive. HEAT: a shaped charge whose jet " +
                                "goes the same depth at any range or speed. APCR / HVAP: a hard core in a light body, very fast and deep up close, but it " +
                                "loses its speed quickly with range. HESH: plastic explosive that squashes flat on the plate and tears a scab off its back, the same at " +
-                               "any range and hardly bothered by slope. Each type keeps its own settings.",
-                               ShellTypes, design.Heat ? 1 : design.SubCaliber ? ShellDesign.ApcrType : design.Hesh ? ShellDesign.HeshType : 0,
+                               "any range and hardly bothered by slope. Sabot: a hard penetrator in a light sabot that falls away at the muzzle, so only the penetrator flies, " +
+                               "fast and flat: a short spun core is APDS, a long finned rod APFSDS, the deepest and flattest of all. Each type keeps its own settings.",
+                               ShellTypes, design.TypeIndex,
                                i => Switch(tags, () => tags.Cannon.ShellType = i == 0 ? (int?)null : i));
-            builder.Choice("Era", "The technology it was made with: the quality of the shell and its steel, the strength of its explosive, and how deep a shaped charge " +
-                           "goes. " + ShellEras.Name(design.Era) + ": " + ShellEras.YearsOf(design.Era) + ".",
-                           ShellEras.AllNames(), (int)design.Era, i => Switch(tags, () => tags.Cannon.Era = i));
+            ShellEra firstEra = ShellEras.First(design.TypeIndex);
+            builder.Choice("Era", "The technology it was made with: the quality of the shell and its steel, the strength of its explosive (a stronger one " +
+                           "throws the casing faster and breaks it finer), and how deep a shaped charge goes. HEAT, APCR / HVAP and sabot start in WWII (long finned rods in the Cold War), HESH in the Cold War; " +
+                           "modern HESH has a somewhat stronger plastic explosive. " + ShellEras.Name(design.Era) + ": " + ShellEras.YearsOf(design.Era) + ".",
+                           ShellEras.NamesFrom(firstEra), (int)design.Era - (int)firstEra,
+                           i => Switch(tags, () => tags.Cannon.Era = i + (int)firstEra));
 
             builder.Text("Shell", design.Name);
             // Short values: a text row is one line high, and a longer value runs into the rows around it.
-            builder.Text("Weight", design.MassKg.ToString("0.00", CultureInfo.InvariantCulture) + " kg, " +
+            builder.Text("Weight", design.MassKg.ToString("0.00", CultureInfo.InvariantCulture) + " kg" +
+                                   (design.Sabot ? " (" + design.FlightMassKg.ToString("0.00", CultureInfo.InvariantCulture) + " flies)" : "") + ", " +
                                    (design.LengthM * 1000f).ToString("0", CultureInfo.InvariantCulture) + " mm long");
-            builder.Text("Quality", design.Quality.ToString("0", CultureInfo.InvariantCulture) + "%" + (tags.Cannon.Era.HasValue ? " (era)" : " (set before eras)"));
+            builder.Text("Quality", design.Quality.ToString("0", CultureInfo.InvariantCulture) + "% (era)");
 
             if (design.Heat)
             {
                 HeatRows(builder, tags, design);
+                return;
+            }
+            if (design.Sabot)
+            {
+                SabotRows(builder, tags, design);
                 return;
             }
             if (design.SubCaliber)
@@ -864,11 +874,13 @@ namespace ArmorFragments.UI
             Slider(builder, tags, "Core width", "The core's diameter as a share of the caliber. A wider core is heavier and gets through more, but the round " +
                                                 "weighs more. WWII cores were about 40% (German) to 45 to 50% (US HVAP).",
                 ShellDesign.MinCorePercent, ShellDesign.MaxCorePercent, 1f, design.CorePercent, " %", v => tags.Cannon.CorePercent = v, true);
+            List<CoreMaterial> cores = CoreMaterials.OfEra(design.Era);
             builder.Choice("Core", "What the core is made of. T carbide (tungsten carbide): very hard but brittle, it can break up on hard or sloped plates at " +
                                    "high speed. Tungsten alloy (tungsten heavy alloy): dense and tough, it flattens instead of breaking. Uranium (DU, depleted uranium): " +
                                    "densest, tough, and its debris burns. " +
-                                   "Steel: cheap, as an AP shell's nose.",
-                CoreMaterials.AllNames(), (int)design.Core, i => Switch(tags, () => tags.Cannon.CoreMaterial = i));
+                                   "Steel: cheap, as an AP shell's nose. Tungsten alloy and uranium come in the Cold War.",
+                cores.ConvertAll(CoreMaterials.Name), Math.Max(cores.IndexOf(design.Core), 0),
+                i => Switch(tags, () => tags.Cannon.CoreMaterial = (int)cores[i]));
             builder.Text("Core size", design.CoreCaliberMm.ToString("0", CultureInfo.InvariantCulture) + " mm, " +
                                       design.CoreMassKg.ToString("0.00", CultureInfo.InvariantCulture) + " kg");
             builder.Toggle("Windshield",
@@ -876,6 +888,29 @@ namespace ArmorFragments.UI
                 "full-caliber body). Both fly streamlined; the windshield adds a little weight.",
                 tags.Cannon.Windshield, on => Switch(tags, () => tags.Cannon.Windshield = on));
             builder.Text("Body", "light alloy, strips off on armor");
+        }
+
+        private static void SabotRows(PanelBuilder builder, PartTags tags, ShellDesign design)
+        {
+            Slider(builder, tags, "Penetrator width", "The penetrator's diameter as a share of the bore; the sabot fills the rest. A wider one is " +
+                   "heavier and gets through more. APDS cores were about 40 to 50% of the bore; rods from about 30% (early) down to about 20% " +
+                   "(modern 120 mm).",
+                ShellDesign.MinSabotPercent, ShellDesign.MaxSabotPercent, 1f, design.CorePercent, " %", v => tags.Cannon.CorePercent = v, true);
+            Slider(builder, tags, "Penetrator length", "The penetrator's length in its own widths (L/D). Up to " +
+                   ShellDesign.FinLd.ToString("0", CultureInfo.InvariantCulture) + " it is a spun core (APDS): spin keeps it straight only " +
+                   "while it is short. Longer, it is a rod with fins (APFSDS, from the Cold War): it gets through more (its length is what it " +
+                   "spends going in) and turns less on slopes, but weighs more. Early rods were about 10 to 15, modern ones 25 to 30.",
+                ShellDesign.MinSabotLd, ShellDesign.MaxLdOf(design.Era), 0.5f, design.PenetratorLd, "", v => tags.Cannon.PenetratorLd = v, true);
+            List<CoreMaterial> cores = CoreMaterials.OfEra(design.Era);
+            builder.Choice("Penetrator", "What the penetrator is made of. T carbide (tungsten carbide): very hard but brittle, it can break up on hard or " +
+                                         "sloped plates at high speed. Tungsten alloy: dense and tough, it wears away as it goes in. Uranium (DU): densest, " +
+                                         "and its debris burns. Steel: the cheapest, as the early Soviet rods. Tungsten alloy and uranium come in the Cold War.",
+                cores.ConvertAll(CoreMaterials.Name), Math.Max(cores.IndexOf(design.Core), 0),
+                i => Switch(tags, () => tags.Cannon.CoreMaterial = (int)cores[i]));
+            builder.Text("Penetrator", design.CoreCaliberMm.ToString("0", CultureInfo.InvariantCulture) + " x " +
+                                       design.CoreLengthMm.ToString("0", CultureInfo.InvariantCulture) + " mm, " +
+                                       design.CoreMassKg.ToString("0.00", CultureInfo.InvariantCulture) + " kg");
+            builder.Text("Sabot", design.SabotMassKg.ToString("0.00", CultureInfo.InvariantCulture) + " kg, falls away at the muzzle");
         }
 
         // ---- Turret groups (mouse aim) ---------------------------------------------------------------------------
@@ -1743,8 +1778,12 @@ namespace ArmorFragments.UI
             CannonData data = null;
             foreach (PartModifierData modifier in cannonPart.Part.Modifiers)
                 if (modifier is CannonData) data = (CannonData)modifier;
-            ShellInfo shell = new ShellInfo { Mass = round.ShellMass, Speed = round.Velocity, CaliberMm = round.CaliberMm };
-            if (data != null) ShellDesign.FromCannon(data).Configure(ref shell);
+            // What reaches a plate: a sabot round's penetrator, without its sabot.
+            ShellDesign built = data != null ? ShellDesign.FromCannon(data) : default(ShellDesign);
+            float flying = data != null ? built.FlightMassKg : round.ShellMass;
+            energy = 0.5f * flying * round.Velocity * round.Velocity;
+            ShellInfo shell = new ShellInfo { Mass = flying, Speed = round.Velocity, CaliberMm = round.CaliberMm };
+            if (data != null) built.Configure(ref shell);
             ArmorTag rha = new ArmorTag();   // rolled armor of good quality
 
             // HE bursts on the first thing it touches (FragmentSpawner.BurstOnSurface): the shell itself goes
@@ -1764,7 +1803,7 @@ namespace ArmorFragments.UI
             return new[]
             {
                 (energy / 1000f).ToString("F0", CultureInfo.InvariantCulture) + " kJ",
-                round.ShellMass.ToString("F2", CultureInfo.InvariantCulture) + " kg",
+                flying.ToString("F2", CultureInfo.InvariantCulture) + " kg",
                 round.Velocity.ToString("F0", CultureInfo.InvariantCulture) + " m/s",
                 Mm(0f),
                 Mm(30f),

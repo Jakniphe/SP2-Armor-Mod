@@ -71,17 +71,18 @@ namespace ArmorFragments
     {
         // The shell's steel (see ArmorMaterial). An older k= (a percent) is not read: such a cannon's shell is a hardened AP shell.
         public float ShellBhn = ArmorMaterial.ReferenceShellBhn;          // n: Brinell hardness of the nose
-        public float ShellQuality = ArmorMaterial.DefaultShellQuality;    // u: percent
 
         // r: part ids of the ammo racks it draws from, comma-separated (empty = the game's Ammo Count).
         public List<int> Racks = new List<int>();
 
         // The shell's build (see ShellDesign):
-        public int? ShellType;             // t: 0 or none = a steel shell (AP to HE), 1 = HEAT (a shaped charge), 2 = APCR / HVAP, 3 = HESH
-        public int? Era;                   // y: the technology it was made with (ShellEra; none = an older tag, its quality from u=)
+        public int? ShellType;             // t: 0 or none = a steel shell (AP to HE), 1 = HEAT (a shaped charge), 2 = APCR / HVAP, 3 = HESH,
+                                           //    4 = sabot (APDS, APFSDS by its length)
+        public int Era = (int)ShellEras.Default;   // y: the technology it was made with (ShellEra): its quality, filler and shaped charge
         public float? CorePercent;         // p: a sub-caliber core's diameter, percent of the caliber (none = the type's default)
         public int? CoreMaterial;          // m: its material (CoreMaterial; none = tungsten carbide)
         public float? LengthCalibers;      // l: the shell's length in calibers (none = ShellDesign.DefaultLength)
+        public float? PenetratorLd;        // a: a sabot round's penetrator, its length in its own widths (none = the type's default)
         public bool ApCap;                 // c=1: a cap of softer steel over the hard nose
         public bool Windshield;            // w=1: a thin hollow ballistic cap over the nose (or over the AP cap)
         public float? FillerPercent;       // e: explosive filler, percent of the shell's mass (0 or none = a solid shell)
@@ -89,7 +90,7 @@ namespace ArmorFragments
         // Explosive shells (any filler):
         public float? FuseDelayMs;         // d: a base fuze with this delay, milliseconds (none = an instant nose fuze)
         public float? FuseSensitivityMm;   // s: armor (mm along the shell's path) it takes to start the delay fuze (none = the default)
-        // (How finely the casing breaks up follows from the shell's steel, n= and u=; an older q= is not read.)
+        // (How finely the casing breaks up follows from the shell's steel, n=; an older q= is not read.)
 
 
         // Older names: z = a fuse as meters after the impact (read as a delay fuze with the default delay).
@@ -254,12 +255,12 @@ namespace ArmorFragments
                     tags.Cannon = new CannonTag
                     {
                         ShellBhn = Mathf.Clamp(Get(values, "n", ArmorMaterial.ReferenceShellBhn), ArmorMaterial.MinShellBhn, ArmorMaterial.MaxShellBhn),
-                        ShellQuality = Mathf.Clamp(Get(values, "u", ArmorMaterial.DefaultShellQuality), 0f, 100f),
                         ShellType = OptionalInt(values, "t"),
-                        Era = OptionalInt(values, "y"),
+                        Era = OptionalInt(values, "y") ?? (int)ShellEras.Default,
                         CorePercent = Optional(values, "p"),
                         CoreMaterial = OptionalInt(values, "m"),
                         LengthCalibers = Optional(values, "l"),
+                        PenetratorLd = Optional(values, "a"),
                         ApCap = Get(values, "c", 0f) > 0.5f,
                         Windshield = Get(values, "w", 0f) > 0.5f,
                         FuseDelayMs = Optional(values, "d"),
@@ -349,12 +350,12 @@ namespace ArmorFragments
                        (tags.Armor.FaceHardened ? " x=1" : "") +
                        FacePairs(tags.Armor.Faces) + "]");
             if (tags.Cannon != null)
-                Append(name, "[CAN n=" + Number(tags.Cannon.ShellBhn) + " u=" + Number(tags.Cannon.ShellQuality) +
+                Append(name, "[CAN n=" + Number(tags.Cannon.ShellBhn) + " y=" + tags.Cannon.Era +
                        (tags.Cannon.ShellType.HasValue && tags.Cannon.ShellType.Value != 0 ? " t=" + tags.Cannon.ShellType.Value : "") +
-                       (tags.Cannon.Era.HasValue ? " y=" + tags.Cannon.Era.Value : "") +
                        (tags.Cannon.CorePercent.HasValue ? " p=" + Number(tags.Cannon.CorePercent.Value) : "") +
                        (tags.Cannon.CoreMaterial.HasValue ? " m=" + tags.Cannon.CoreMaterial.Value : "") +
                        (tags.Cannon.LengthCalibers.HasValue ? " l=" + Number(tags.Cannon.LengthCalibers.Value) : "") +
+                       (tags.Cannon.PenetratorLd.HasValue ? " a=" + Number(tags.Cannon.PenetratorLd.Value) : "") +
                        (tags.Cannon.ApCap ? " c=1" : "") +
                        (tags.Cannon.Windshield ? " w=1" : "") +
                        (tags.Cannon.FuseDelayMs.HasValue ? " d=" + Number(tags.Cannon.FuseDelayMs.Value) : "") +

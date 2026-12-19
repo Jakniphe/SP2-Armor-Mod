@@ -329,7 +329,7 @@ namespace ArmorFragments
                                     Vector3 direction, float caliberMeters, float strength, float angle, float delay,
                                     float shellMass = 0f, float speed = 0f, float keptEnergy = 1f, bool visualOnly = false, float deflection = 0f,
                                     ShellProfile profile = default(ShellProfile), bool apCap = false, bool shattered = false, bool heatJet = false,
-                                    float craterDepth = 0f)
+                                    float craterDepth = 0f, float yawDeg = 0f, float penLength = 0f)
         {
             // A real shell has already arrived: its marks and effects come now, not when the (slowed) picture of its ray gets there. Only the
             // simulated shot, which is a replay, waits for its ray.
@@ -391,6 +391,8 @@ namespace ArmorFragments
                 Shattered = shattered,
                 HeatJet = heatJet,
                 Depth = craterDepth,
+                YawDeg = yawDeg,   // a shattering core still arrives turned: its body slaps the plate as it breaks up
+                PenLength = penLength,
             };
 
             if (Weakens && !visualOnly) Record(part, info, impact);   // a simulated shot only draws: it never changes the armor model

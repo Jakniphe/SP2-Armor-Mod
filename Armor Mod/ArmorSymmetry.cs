@@ -114,11 +114,11 @@ namespace ArmorFragments
                     CannonTag cannon = new CannonTag
                     {
                         ShellBhn = tags.Cannon.ShellBhn,
-                        ShellQuality = tags.Cannon.ShellQuality,
                         ShellType = tags.Cannon.ShellType,
                         Era = tags.Cannon.Era,
                         CorePercent = tags.Cannon.CorePercent,
                         CoreMaterial = tags.Cannon.CoreMaterial,
+                        PenetratorLd = tags.Cannon.PenetratorLd,
                         LengthCalibers = tags.Cannon.LengthCalibers,
                         ApCap = tags.Cannon.ApCap,
                         Windshield = tags.Cannon.Windshield,

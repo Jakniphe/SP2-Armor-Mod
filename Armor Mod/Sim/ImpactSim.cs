@@ -22,6 +22,9 @@ namespace ArmorFragments.Sim
         public int Quality;            // 0 low, 1 medium, 2 high
         public int Columns;            // the grid's columns per side; 0 = the quality's own (40, 64 or 96). The game picks a smaller one when the quality's would take too long
         public int Seed;
+        public float YawDeg;           // the shell's axis turned from its path (0 = straight)
+        public float YawAzimuth;       // radians, along the plate: the way its nose is turned (its tail trails the other way)
+        public float LengthM;          // the penetrator's length (used when it is yawed)
         public ShellProfile Profile;   // the shape of the shell's nose (unset = the old hemisphere); it changes how the metal is pushed aside, never what it costs
         public int TimeLimitMs;        // give up after this long (0 = no limit)
         public Action<float> Progress; // told how far along it is (0..1) as it goes (the lab's progress bar); null = nobody asks
@@ -92,6 +95,7 @@ namespace ArmorFragments.Sim
         private float ax0, ay0, az0;   // the direction it started with (the tunnel it digs is along this)
         private float tipS;            // how far its tip has gone along that line
         private float radius, bodyLength;
+        private float yawU, yawV, yawCos = 1f, yawSin;   // a yawed shell: its body is turned from the way it moves
         private float noseLen, noseP;  // the nose's profile (see ShellProfile): its length in meters (0 = the old hemisphere) and its exponent
 
         // ---- Material -----------------------------------------------------------------------------
@@ -202,6 +206,11 @@ namespace ArmorFragments.Sim
             count = n * n * k;
             particleRadius = 0.35f * Math.Min(h, hz);
             bodyLength = radius * 2.5f;
+            float yaw = Math.Min(Math.Max(input.YawDeg, 0f), 90f) * (float)(Math.PI / 180.0);
+            yawCos = MathF.Cos(yaw); yawSin = yaw > 0.005f ? MathF.Sin(yaw) : 0f;
+            yawU = MathF.Cos(input.YawAzimuth); yawV = MathF.Sin(input.YawAzimuth);
+            // A yawed shell's whole length matters: its tail sweeps sideways and gouges the crater (held inside the patch).
+            if (yawSin > 0f) bodyLength = Math.Max(bodyLength, Math.Min(input.LengthM - radius, size * 0.35f / yawSin));
             noseLen = input.Profile.IsSet ? Math.Min(input.Profile.NoseLength * radius, 0.9f * (radius + bodyLength)) : 0f;
             noseP = Math.Max(input.Profile.Fullness, 1f);
 
@@ -311,11 +320,12 @@ namespace ArmorFragments.Sim
                 float speed = 0f;
                 if (shellActive)
                 {
-                    if (energy <= 0.0 || (energy < energy0 * 0.0004)) { stopped = true; energy = 0.0; }
+                    if (!exited && (energy <= 0.0 || (energy < energy0 * 0.0004))) { stopped = true; energy = 0.0; }
                     else
                     {
-                        speed = (float)Math.Sqrt(2.0 * energy / input.ShellMassKg);
+                        speed = (float)Math.Sqrt(2.0 * Math.Max(energy, 0.0) / input.ShellMassKg);
                         speed = Math.Min(speed, speed0 * 1.0001f);
+                        if (exited) speed = Math.Max(speed, 0.25f * speed0);   // it has got through: its tail follows
                     }
                     cx += ax * speed * dt;
                     cy += ay * speed * dt;
@@ -332,7 +342,8 @@ namespace ArmorFragments.Sim
                         ax = sn * du; ay = sn * dv; az = -MathF.Cos(theta);
                     }
                     // A shell that ricochets digs in to a shallow depth, skims along the plate for a while (the groove), then leaves.
-                    if (input.Ricochet && !bounced && !skimming && (t * 0.5f - tipZ) >= depthLimit)
+                    // (How deep it is goes by the underside of the nose: a grazing shell lies along the plate, well below its axis' tip.)
+                    if (input.Ricochet && !bounced && !skimming && (t * 0.5f - (cz - radius)) >= depthLimit)
                     {
                         skimming = true;
                         float lateral = MathF.Sqrt(ax * ax + ay * ay);
@@ -355,7 +366,12 @@ namespace ArmorFragments.Sim
                     }
                     if (tipZ <= -t * 0.5f + hz) backOpen = true;
                     if (tipZ < deepestTip) deepestTip = tipZ;
-                    if (az < 0f && tipZ < -t * 0.5f - radius * 1.2f) { exited = true; shellActive = false; }
+                    if (az < 0f && tipZ < -t * 0.5f - radius * 1.2f)
+                    {
+                        // Through. A tilted shell's tail is still coming: it stays in until that has passed too, with the plate settling.
+                        exited = true;
+                        if (yawSin <= 0f || tipZ < -t * 0.5f - radius * 1.2f - bodyLength) shellActive = false;
+                    }
                     if (az > 0f && bounced && tipZ > t * 0.5f + radius * 1.5f) { shellActive = false; }
                     if (stopped)
                     {
@@ -373,7 +389,9 @@ namespace ArmorFragments.Sim
                 if (input.Progress != null) input.Progress(ProgressOf(shellActive, cz + az * radius, settle));
                 bool hasShell = shellActive;
                 if (hasShell) shellSteps++;
-                float damp = shellActive ? 0.995f : 0.85f;
+                // The plate settles as it goes once the shell is through, and all along a ricochet: metal thrown off a grazing shell and left
+                // to fly would drag the plate into a wide, deep dish (and tear it far wider than a shell whose tail follows it through).
+                float damp = shellActive && !exited && !input.Ricochet ? 0.995f : 0.85f;
 
                 float chargedNow = 0f;
                 if (gpu != null)
@@ -495,6 +513,7 @@ namespace ArmorFragments.Sim
             g[ClSolver.PAx0] = ax0; g[ClSolver.PAy0] = ay0; g[ClSolver.PAz0] = az0;
             g[ClSolver.PRadius] = radius; g[ClSolver.PBody] = bodyLength; g[ClSolver.PParticle] = particleRadius;
             g[ClSolver.PNoseLen] = noseLen; g[ClSolver.PNoseP] = noseP;
+            g[ClSolver.PYawU] = yawU; g[ClSolver.PYawV] = yawV; g[ClSolver.PYawCos] = yawCos; g[ClSolver.PYawSin] = yawSin;
             g[ClSolver.PH] = h; g[ClSolver.PDt] = dt; g[ClSolver.PDamp] = damp;
             g[ClSolver.PHasShell] = hasShell ? 1f : 0f; g[ClSolver.PBackOpen] = backOpen ? 1f : 0f;
             g[ClSolver.PBreak] = breakStrain; g[ClSolver.PYield] = yieldStrain; g[ClSolver.PRate] = plasticRate;
@@ -624,10 +643,34 @@ namespace ArmorFragments.Sim
             return 1f;
         }
 
-        // The particle is inside the shell: it goes to the surface of the capsule.
+        // The way the shell's body points: the way it moves, turned by its yaw. The same arithmetic is in the kernel.
+        private void BodyAxis(out float bx, out float by, out float bz)
+        {
+            bx = ax; by = ay; bz = az;
+            if (yawSin <= 0f) return;
+            float along = yawU * ax + yawV * ay;
+            float ux = yawU - ax * along, uy = yawV - ay * along, uz = -az * along;
+            float len = MathF.Sqrt(ux * ux + uy * uy + uz * uz);
+            if (len < 1e-4f) return;
+            bx = ax * yawCos + ux / len * yawSin;
+            by = ay * yawCos + uy / len * yawSin;
+            bz = az * yawCos + uz / len * yawSin;
+        }
+
+        // The particle is inside the shell: it goes to the surface of the capsule. A yawed shell is in two places: the tunnel its nose digs,
+        // straight along the way it moves, and its turned body, whose tail gouges the crater beside it.
         private void PushOne(int idx)
         {
-            if (noseLen > 0f) { PushShaped(idx); return; }
+            PushBody(idx, ax, ay, az, radius * 2.5f);
+            if (yawSin <= 0f) return;
+            float bx, by, bz;
+            BodyAxis(out bx, out by, out bz);
+            PushBody(idx, bx, by, bz, bodyLength);
+        }
+
+        private void PushBody(int idx, float ax, float ay, float az, float bodyLength)
+        {
+            if (noseLen > 0f) { PushShaped(idx, ax, ay, az, bodyLength); return; }
             float x = qx[idx], y = qy[idx], z = qz[idx];
 
             // The nearest point of the capsule's axis, from the back of its body to the center of its nose.
@@ -654,7 +697,7 @@ namespace ArmorFragments.Sim
 
         // The same for a shell with a nose profile (ShellProfile): a body of revolution, the radius at each distance behind the tip given by the
         // profile and the metal pushed out along the surface's normal (sideways and forward on the nose). The same arithmetic is in the kernel.
-        private void PushShaped(int idx)
+        private void PushShaped(int idx, float ax, float ay, float az, float bodyLength)
         {
             float x = qx[idx], y = qy[idx], z = qz[idx];
             float rx = x - (cx + ax * radius), ry = y - (cy + ay * radius), rz = z - (cz + az * radius);

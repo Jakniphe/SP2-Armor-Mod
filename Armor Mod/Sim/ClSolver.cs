@@ -20,7 +20,7 @@ namespace ArmorFragments.Sim
                          PRicochet = 34, PKept = 35, PDu = 36, PDv = 37, PEps = 38, PMinSettle = 39;
         public const int PEnergy = 40, PShellActive = 41, PStopped = 42, PExited = 43, PBounced = 44, PSkimming = 45, PSkimLeft = 46,
                          PDeepest = 47, PSteps = 48, PSettle = 49, PStoppedSteps = 50, PShellSteps = 51, PLastCount = 52, PDone = 53, PMoving = 54, PDeflect = 55,
-                         PNoseLen = 56, PNoseP = 57;
+                         PNoseLen = 56, PNoseP = 57, PYawU = 58, PYawV = 59, PYawCos = 60, PYawSin = 61;
         public const int PCx = 0, PCy = 1, PCz = 2, PAx = 3, PAy = 4, PAz = 5, PTipS = 6, PTx0 = 7, PTy0 = 8, PTz0 = 9, PAx0 = 10, PAy0 = 11,
                          PAz0 = 12, PRadius = 13, PBody = 14, PParticle = 15, PH = 16, PDt = 17, PDamp = 18, PHasShell = 19, PBackOpen = 20,
                          PBreak = 21, PYield = 22, PRate = 23, PDuctility = 24, PReach2 = 25;
@@ -89,6 +89,10 @@ __constant int OZ[18] = {0,0,0,0,1,-1,0,0,0,0,1,-1,1,-1,1,-1,1,-1};
 #define P_DEFLECT 55
 #define P_NOSELEN 56
 #define P_NOSEP 57
+#define P_YAWU 58
+#define P_YAWV 59
+#define P_YAWCOS 60
+#define P_YAWSIN 61
 
 #define MAX_ACTIVE 600.0f
 #define SETTLE_STEPS 24.0f
@@ -102,10 +106,9 @@ inline int neighbor(int i, int j, int l, int o, int n, int k)
 }
 
 // The particle is inside the shell: it goes to the surface of the capsule.
-inline float3 push_one(float3 q, __constant float* P)
+inline float3 push_body(float3 q, __constant float* P, float ax, float ay, float az, float bodyLength)
 {
-    float ax = P[P_AX], ay = P[P_AY], az = P[P_AZ];
-    float bodyLength = P[P_BODY], radius = P[P_RADIUS];
+    float radius = P[P_RADIUS];
     float noseLen = P[P_NOSELEN];
     if (noseLen > 0.0f)
     {
@@ -155,6 +158,19 @@ inline float3 push_one(float3 q, __constant float* P)
     else { u = (float3)(-ay, ax, 0.0f); if (u.x * u.x + u.y * u.y < 1e-6f) u.x = 1.0f; }
     float move = fmin(reach - dl, 1.2f * P[P_H]);
     return q + u * move;
+}
+
+// A yawed shell: the straight tunnel its nose digs, and its turned body beside it (ImpactSim.PushOne and BodyAxis).
+inline float3 push_one(float3 q, __constant float* P)
+{
+    float3 move3 = (float3)(P[P_AX], P[P_AY], P[P_AZ]);
+    q = push_body(q, P, move3.x, move3.y, move3.z, 2.5f * P[P_RADIUS]);
+    if (P[P_YAWSIN] <= 0.0f) return q;
+    float3 turn = (float3)(P[P_YAWU], P[P_YAWV], 0.0f);
+    turn = turn - move3 * dot(turn, move3);
+    float tl = length(turn);
+    float3 b = tl > 1e-4f ? move3 * P[P_YAWCOS] + turn / tl * P[P_YAWSIN] : move3;
+    return push_body(q, P, b.x, b.y, b.z, P[P_BODY]);
 }
 
 // Has the shell's nose swept past this particle's ORIGINAL place (so it pays for it)?
@@ -351,11 +367,12 @@ __kernel void shell_step(__global float* S, __global const int* counter, __globa
         float skimLeft = S[P_SKIMLEFT], deepest = S[P_DEEPEST], stoppedSteps = S[P_STOPPEDSTEPS];
 
         float speed = 0.0f;
-        if (energy <= 0.0f || energy < S[P_ENERGY0] * 0.0004f) { stopped = 1; energy = 0.0f; }
+        if (!exited && (energy <= 0.0f || energy < S[P_ENERGY0] * 0.0004f)) { stopped = 1; energy = 0.0f; }
         else
         {
-            speed = sqrt(2.0f * energy / S[P_MASS]);
+            speed = sqrt(2.0f * fmax(energy, 0.0f) / S[P_MASS]);
             speed = fmin(speed, S[P_SPEED0] * 1.0001f);
+            if (exited) speed = fmax(speed, 0.25f * S[P_SPEED0]);   // it has got through: its tail follows
         }
         cx += ax * speed * dt;
         cy += ay * speed * dt;
@@ -374,7 +391,7 @@ __kernel void shell_step(__global float* S, __global const int* counter, __globa
             ax = sn * S[P_DU]; ay = sn * S[P_DV]; az = -cos(theta);
         }
 
-        if (S[P_RICOCHET] > 0.5f && !bounced && !skimming && (t * 0.5f - tipZ) >= S[P_DEPTHLIMIT])
+        if (S[P_RICOCHET] > 0.5f && !bounced && !skimming && (t * 0.5f - (cz - radius)) >= S[P_DEPTHLIMIT])
         {
             skimming = 1;
             float lateral = sqrt(ax * ax + ay * ay);
@@ -397,7 +414,12 @@ __kernel void shell_step(__global float* S, __global const int* counter, __globa
         }
         if (tipZ <= -t * 0.5f + hz) S[P_BACKOPEN] = 1.0f;
         if (tipZ < deepest) deepest = tipZ;
-        if (az < 0.0f && tipZ < -t * 0.5f - radius * 1.2f) { exited = 1; active = 0; }
+        if (az < 0.0f && tipZ < -t * 0.5f - radius * 1.2f)
+        {
+            // Through. A tilted shell's tail is still coming (ImpactSim.Execute).
+            exited = 1;
+            if (S[P_YAWSIN] <= 0.0f || tipZ < -t * 0.5f - radius * 1.2f - S[P_BODY]) active = 0;
+        }
         if (az > 0.0f && bounced && tipZ > t * 0.5f + radius * 1.5f) active = 0;
         if (stopped)
         {
@@ -423,7 +445,7 @@ __kernel void shell_step(__global float* S, __global const int* counter, __globa
 
     S[P_SHELLACTIVE] = active ? 1.0f : 0.0f;
     S[P_HASSHELL] = active ? 1.0f : 0.0f;
-    S[P_DAMP] = active ? 0.995f : 0.85f;
+    S[P_DAMP] = active && S[P_EXITED] <= 0.5f && S[P_RICOCHET] <= 0.5f ? 0.995f : 0.85f;
     if (active) S[P_SHELLSTEPS] += 1.0f;
     S[P_STEPS] = steps + 1.0f;
 }

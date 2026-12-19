@@ -148,6 +148,7 @@ namespace ArmorFragments
             shell.HardnessBhn = shell.Hardness / 100f * ArmorMaterial.ReferenceShellBhn;
             // ... and so does its casing brittleness setting.
             if (shell.Explosive) shell.Brittleness = Mathf.Clamp01(ArmorFragmentsPlugin.SimShellBrittleness.Value / 100f);
+            shell.YawDeg = ArmorFragmentsPlugin.TestYaw.Value;   // the yaw test (0 in normal play)
 
             // The shell flies through every part that is not armor (leaving energy in each) and stops
             // at the first armor part, at anything that is not a part (like the ground), or when it

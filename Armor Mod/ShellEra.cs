@@ -14,7 +14,11 @@ namespace ArmorFragments
     //  - BreakupCD: how far a jet flies, in charge diameters, before it breaks up and goes less deep (HeatJet). About 6-8 for low-quality
     //    charges and 12-20 for high-quality ones (Wikipedia, High-explosive anti-tank warhead): WWII 6.5, Cold War 10, Modern 15, WWI 5.
     //  - FillerStrength: the era's usual filler against TNT (TNT and picric acid 1.0, WWII TNT with some RDX mixes 1.05, Composition B and
-    //    octol 1.35, HMX mixes 1.6). It is the explosive's energy, so a burst throws its casing sqrt(strength) times as fast (Gurney).
+    //    octol 1.35, HMX mixes 1.6). It is the explosive's energy, so a burst throws its casing sqrt(strength) times as fast (Gurney), and
+    //    the faster burst breaks it into smaller pieces (DetonationCloud).
+    //  - Which eras a type has: HEAT from WWII (no shaped-charge shells were in service before), APCR / HVAP from WWII (the first, the
+    //    German PzGr 40, in 1940), sabot rounds from WWII (the British 6-pounder's APDS, 1944; long finned rods,
+    //    APFSDS, from the Cold War: the Soviet 115 mm, 1961), HESH from the Cold War (adopted after 1945). HESH's filler is a plastic explosive: Cold War RDX with a plasticiser (PE4, C-4: 1.3), Modern a plastic-bonded HMX mix (1.45).
     internal enum ShellEra
     {
         WWI = 0,
@@ -33,6 +37,27 @@ namespace ArmorFragments
         private static readonly float[] HeatKs = { 0.8f, 1.35f, 3.4f, 5.0f };
         private static readonly float[] FillerStrengths = { 1.0f, 1.05f, 1.35f, 1.6f };
         private static readonly float[] BreakupCDs = { 5f, 6.5f, 10f, 15f };
+
+        public static float HeshFillerStrength(ShellEra era) { return era >= ShellEra.Modern ? 1.45f : 1.3f; }
+
+        // The first era a type of shell has (its type number, ShellDesign.TypeIndex).
+        public static ShellEra First(int shellType)
+        {
+            switch (shellType)
+            {
+                case 1: case 2: case 4: return ShellEra.WWII;   // HEAT, APCR / HVAP, sabot
+                case 3: return ShellEra.ColdWar;                // HESH
+                default: return ShellEra.WWI;
+            }
+        }
+
+        // The names of the eras from 'first' on.
+        public static string[] NamesFrom(ShellEra first)
+        {
+            string[] names = new string[Names.Length - (int)first];
+            System.Array.Copy(Names, (int)first, names, 0, names.Length);
+            return names;
+        }
 
         public static int Count
         {
