@@ -142,7 +142,6 @@ namespace ArmorFragments.UI
             builtForName = null;
             applying = false;
             rebuildPending = false;
-            builtExplosive = false;
             builtCannonRows = false;
             builtIsCutter = false;
             builtCutArmor = null;

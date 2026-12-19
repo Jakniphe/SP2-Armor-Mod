@@ -199,9 +199,11 @@ namespace ArmorFragments.UI
                 "Caliber of the imaginary shell. It sets the area the armor has to open and, with it, the shell's mass.", 1f, " mm");
             Live("Calculated shell mass", () =>
                 EnergyModel.ShellMassForCaliber(ArmorFragmentsPlugin.SimCaliber.Value).ToString("F2") + " kg");
+            // RELEASE-STRIP-BEGIN
             FloatSetting(ArmorFragmentsPlugin.TestYaw, "Test: penetrator yaw",
                 "A test, not normal play: every shell from a mod cannon (and the simulated shot) arrives with its axis turned this far from its " +
                 "path, so it strikes wider than it is. A long rod suffers most. Set it back to 0 after testing.", 0.5f, " deg");
+            // RELEASE-STRIP-END
             ToggleSetting(ArmorFragmentsPlugin.XRayAfterSimulation, "X-ray after shot",
                 "Switch on the X-ray view after each simulated shot.");
             FloatSetting(ArmorFragmentsPlugin.XRayRadius, "X-ray radius",
